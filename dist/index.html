@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#12324a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="家計簿">
+  <title>わたしの家計簿</title>
+  <meta name="description" content="オフラインで使える個人用の家計簿">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="apple-touch-icon" href="./icon-180.png">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div id="app-shell">
+    <header class="app-header">
+      <div>
+        <p class="eyebrow" id="today-label"></p>
+        <h1 id="screen-title">支出を入力</h1>
+      </div>
+      <button class="icon-button" id="quick-settings" aria-label="設定を開く" title="設定">⚙</button>
+    </header>
+
+    <main>
+      <section id="screen-entry" class="screen active" aria-labelledby="screen-title">
+        <div class="segment" id="entry-mode" role="tablist" aria-label="入力の種類">
+          <button class="active" data-mode="expense">支出</button>
+          <button data-mode="receipt">レシート</button>
+          <button data-mode="income">収入</button>
+        </div>
+
+        <form id="expense-form" class="panel form-stack" autocomplete="off">
+          <div class="amount-field">
+            <label for="expense-amount">金額</label>
+            <div><span>¥</span><input id="expense-amount" name="amount" type="text" inputmode="numeric" placeholder="0" required></div>
+          </div>
+          <label>支払日<input id="expense-date" name="date" type="date" required></label>
+          <div id="expense-categories" class="category-fields"></div>
+          <label>メモ<textarea id="expense-memo" name="memo" rows="2" placeholder="任意"></textarea></label>
+          <details class="allocation-box">
+            <summary>対象期間に配分する</summary>
+            <div class="two-col">
+              <label>開始日<input id="allocation-start" type="date"></label>
+              <label>終了日<input id="allocation-end" type="date"></label>
+            </div>
+            <p class="hint">月ごとに均等配分し、最初と最後の月は日割りします。</p>
+          </details>
+          <button class="primary large" type="submit">支出を登録</button>
+        </form>
+
+        <form id="income-form" class="panel form-stack hidden" autocomplete="off">
+          <div class="amount-field">
+            <label for="income-amount">金額</label>
+            <div><span>¥</span><input id="income-amount" type="text" inputmode="numeric" placeholder="0" required></div>
+          </div>
+          <label>日付<input id="income-date" type="date" required></label>
+          <label>分類<select id="income-category"></select></label>
+          <label>メモ<textarea id="income-memo" rows="2" placeholder="任意"></textarea></label>
+          <button class="primary large" type="submit">収入を登録</button>
+        </form>
+
+        <form id="receipt-form" class="hidden" autocomplete="off">
+          <div class="panel form-stack">
+            <div class="form-heading"><h2>レシート共通項目</h2><span class="badge">登録後は個別の支出</span></div>
+            <label>支払日<input id="receipt-date" type="date" required></label>
+            <div id="receipt-common-categories" class="category-fields"></div>
+            <label>メモ<textarea id="receipt-memo" rows="2" placeholder="各支出に共通で付けるメモ"></textarea></label>
+          </div>
+
+          <div class="panel form-stack">
+            <div class="form-heading"><h2>明細</h2><button type="button" class="text-button" id="add-receipt-line">＋ 追加</button></div>
+            <div class="segment small" id="receipt-price-mode">
+              <button type="button" class="active" data-price-mode="net">税抜金額</button>
+              <button type="button" data-price-mode="gross">税込金額</button>
+            </div>
+            <div id="receipt-lines"></div>
+          </div>
+
+          <div class="panel form-stack" id="receipt-tax-panel">
+            <h2>レシート記載の税額</h2>
+            <div class="two-col">
+              <label>8％の税額<input id="receipt-tax-8" type="text" inputmode="numeric" value="0"></label>
+              <label>10％の税額<input id="receipt-tax-10" type="text" inputmode="numeric" value="0"></label>
+            </div>
+            <label>実際の支払総額<input id="receipt-total" type="text" inputmode="numeric" placeholder="0" required></label>
+            <div id="receipt-check" class="calculation-check"></div>
+          </div>
+          <button class="primary large sticky-submit" type="submit">明細をまとめて登録</button>
+        </form>
+      </section>
+
+      <section id="screen-calendar" class="screen">
+        <div class="period-nav panel-inline">
+          <button class="icon-button" data-cal-shift="-1" aria-label="前月">‹</button>
+          <button class="period-title" id="calendar-month"></button>
+          <button class="icon-button" data-cal-shift="1" aria-label="翌月">›</button>
+        </div>
+        <div class="calendar-card">
+          <div class="calendar-total"><span>今月の支出</span><strong id="calendar-total"></strong></div>
+          <div class="weekday-row"><span>日</span><span>月</span><span>火</span><span>水</span><span>木</span><span>金</span><span>土</span></div>
+          <div id="calendar-grid" class="calendar-grid"></div>
+        </div>
+        <div class="panel" id="day-details">
+          <div class="empty-state">日付をタップすると、その日の支出が表示されます。</div>
+        </div>
+      </section>
+
+      <section id="screen-summary" class="screen">
+        <div class="period-nav panel-inline" id="summary-swipe-area">
+          <button class="icon-button" data-summary-shift="-1" aria-label="前の期間">‹</button>
+          <button class="period-title" id="summary-period-title"></button>
+          <button class="icon-button" data-summary-shift="1" aria-label="次の期間">›</button>
+        </div>
+        <div class="panel compact-controls">
+          <div class="segment small" id="summary-period-mode">
+            <button class="active" data-period="month">月</button>
+            <button data-period="year">年</button>
+            <button data-period="custom">期間</button>
+          </div>
+          <div id="custom-range" class="two-col hidden">
+            <label>開始<input id="summary-start" type="date"></label>
+            <label>終了<input id="summary-end" type="date"></label>
+          </div>
+          <div class="segment small" id="summary-basis">
+            <button class="active" data-basis="payment">支払額</button>
+            <button data-basis="accrual">配分経費</button>
+          </div>
+          <label>内訳に使う分類軸<select id="summary-axis"></select></label>
+          <label>階層<select id="summary-level"><option value="1">大分類</option><option value="2">中分類</option><option value="3">小分類</option></select></label>
+          <details id="filter-details">
+            <summary>絞り込み</summary>
+            <div id="summary-filters" class="category-fields"></div>
+          </details>
+        </div>
+        <div class="summary-hero">
+          <span id="summary-basis-label">支払額の合計</span>
+          <strong id="summary-total">¥0</strong>
+        </div>
+        <div id="summary-chart" class="panel chart-list"></div>
+      </section>
+
+      <section id="screen-records" class="screen">
+        <div class="segment" id="record-kind">
+          <button class="active" data-kind="expense">支出</button>
+          <button data-kind="income">収入</button>
+        </div>
+        <div class="panel compact-controls">
+          <label>月<input id="records-month" type="month"></label>
+        </div>
+        <div id="records-list" class="record-list"></div>
+      </section>
+
+      <section id="screen-settings" class="screen">
+        <div class="settings-menu panel">
+          <button data-settings-view="categories"><span>分類軸と項目</span><b>›</b></button>
+          <button data-settings-view="recurring"><span>定額支出の自動登録</span><b>›</b></button>
+          <button data-settings-view="income-categories"><span>収入の分類</span><b>›</b></button>
+          <button data-settings-view="data"><span>データの書き出し・復元</span><b>›</b></button>
+          <button data-settings-view="install"><span>iPhoneへの追加方法</span><b>›</b></button>
+        </div>
+        <div id="settings-detail"></div>
+      </section>
+    </main>
+
+    <nav class="bottom-nav" aria-label="メインメニュー">
+      <button class="active" data-screen="entry"><span>＋</span>入力</button>
+      <button data-screen="calendar"><span>▦</span>カレンダー</button>
+      <button data-screen="summary"><span>◒</span>集計</button>
+      <button data-screen="records"><span>≡</span>記録</button>
+      <button data-screen="settings"><span>⚙</span>設定</button>
+    </nav>
+  </div>
+
+  <dialog id="record-dialog">
+    <form method="dialog" class="dialog-card" id="record-dialog-form">
+      <div class="form-heading"><h2 id="dialog-title">記録を編集</h2><button class="icon-button" value="cancel" aria-label="閉じる">×</button></div>
+      <div id="dialog-fields" class="form-stack"></div>
+      <div class="dialog-actions"><button type="button" class="danger" id="delete-record">削除</button><button type="submit" class="primary" value="save">保存</button></div>
+    </form>
+  </dialog>
+
+  <div id="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

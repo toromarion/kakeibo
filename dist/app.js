@@ -1,0 +1,629 @@
+import { loadState, saveState, uid, defaultState } from "./db.js";
+import { todayISO, parseISO, isoDate, addDays, formatYen, parseMoney, allocateReceiptTax, monthlyAllocation, dailyAllocation, periodBounds, expenseAmountInPeriod } from "./finance.js";
+import { createZip, readZip, toCSV, parseCSV, downloadBlob } from "./csvzip.js";
+
+let state = await loadState();
+const now = todayISO();
+const ui = {
+  screen: "entry", entryMode: "expense", receiptPriceMode: "net", receiptLines: [], receiptCommon: null,
+  calendarMonth: now.slice(0, 7), selectedDay: null,
+  summaryAnchor: now.slice(0, 7), summaryPeriod: "month", summaryBasis: "payment", summaryAxis: state.axes[0]?.id,
+  summaryLevel: 1, summaryFilters: {}, recordsKind: "expense", recordsMonth: now.slice(0, 7), settingsView: null
+};
+
+const $ = selector => document.querySelector(selector);
+const $$ = selector => [...document.querySelectorAll(selector)];
+const yen = formatYen;
+const escapeHTML = value => String(value ?? "").replace(/[&<>'"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" })[c]);
+
+function toast(message) {
+  const el = $("#toast"); el.textContent = message; el.classList.add("show");
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => el.classList.remove("show"), 2200);
+}
+
+function formatDateJP(date) {
+  if (!date) return "";
+  const d = parseISO(date);
+  return `${d.getUTCFullYear()}年${d.getUTCMonth() + 1}月${d.getUTCDate()}日`;
+}
+
+function formatMonthJP(month) {
+  const [y, m] = month.split("-").map(Number);
+  return `${y}年${m}月`;
+}
+
+function formatMoneyInput(input) {
+  const n = parseMoney(input.value);
+  if (Number.isFinite(n)) input.value = n.toLocaleString("ja-JP");
+}
+
+function categoryById(id) { return state.categories.find(c => c.id === id); }
+function axisById(id) { return state.axes.find(a => a.id === id); }
+
+function categoryPath(id) {
+  const parts = [];
+  let current = categoryById(id);
+  const seen = new Set();
+  while (current && !seen.has(current.id)) {
+    seen.add(current.id); parts.unshift(current.name); current = categoryById(current.parentId);
+  }
+  return parts.join(" › ");
+}
+
+function activeCategories(axisId) {
+  return state.categories.filter(c => c.axisId === axisId && c.active !== false)
+    .sort((a, b) => a.level - b.level || categoryPath(a.id).localeCompare(categoryPath(b.id), "ja"));
+}
+
+function categoryOptions(axisId, selected = "", includeAll = false) {
+  const blank = includeAll ? "すべて" : "未分類";
+  const choices = state.categories.filter(c => c.axisId === axisId && (c.active !== false || c.id === selected))
+    .sort((a, b) => a.level - b.level || categoryPath(a.id).localeCompare(categoryPath(b.id), "ja"));
+  return `<option value="">${blank}</option>` + choices.map(c =>
+    `<option value="${c.id}" ${selected === c.id ? "selected" : ""}>${escapeHTML(categoryPath(c.id))}</option>`
+  ).join("");
+}
+
+function expenseAxis() {
+  return axisById(state.settings.receiptAxisId) || state.axes.find(a => a.expenseRole) || state.axes[0];
+}
+
+function renderCategoryFields(container, selections = [], { excludeAxisId = null, includeAll = false, prefix = "cat" } = {}) {
+  container.innerHTML = state.axes.filter(a => a.id !== excludeAxisId).map((axis, index) => {
+    const originalIndex = state.axes.findIndex(a => a.id === axis.id);
+    return `<label>${escapeHTML(axis.name)}<select data-axis-id="${axis.id}" data-axis-index="${originalIndex}" id="${prefix}-${originalIndex}">${categoryOptions(axis.id, selections[originalIndex] || "", includeAll)}</select></label>`;
+  }).join("");
+}
+
+function readCategoryFields(container) {
+  const result = state.axes.map(() => null);
+  container.querySelectorAll("select[data-axis-index]").forEach(select => { result[Number(select.dataset.axisIndex)] = select.value || null; });
+  return result;
+}
+
+function categorySummary(expense) {
+  return expense.categories.map((id, i) => id ? `${state.axes[i]?.name || "分類"}: ${categoryPath(id)}` : "").filter(Boolean).slice(0, 2).join("・") || "未分類";
+}
+
+async function persist(message) {
+  await saveState(state);
+  if (message) toast(message);
+}
+
+function setScreen(name) {
+  ui.screen = name;
+  $$(".screen").forEach(s => s.classList.toggle("active", s.id === `screen-${name}`));
+  $$(".bottom-nav button").forEach(b => b.classList.toggle("active", b.dataset.screen === name));
+  const titles = { entry: ui.entryMode === "income" ? "収入を入力" : ui.entryMode === "receipt" ? "レシートを入力" : "支出を入力", calendar: "カレンダー", summary: "集計", records: "記録", settings: "設定" };
+  $("#screen-title").textContent = titles[name];
+  if (name === "calendar") renderCalendar();
+  if (name === "summary") renderSummary();
+  if (name === "records") renderRecords();
+  if (name === "settings") renderSettings();
+  window.scrollTo({ top: 0, behavior: "instant" });
+}
+
+function setEntryMode(mode) {
+  ui.entryMode = mode;
+  $$("#entry-mode button").forEach(b => b.classList.toggle("active", b.dataset.mode === mode));
+  $("#expense-form").classList.toggle("hidden", mode !== "expense");
+  $("#income-form").classList.toggle("hidden", mode !== "income");
+  $("#receipt-form").classList.toggle("hidden", mode !== "receipt");
+  $("#screen-title").textContent = mode === "income" ? "収入を入力" : mode === "receipt" ? "レシートを入力" : "支出を入力";
+  if (mode === "receipt") renderReceipt();
+}
+
+function renderEntry() {
+  renderCategoryFields($("#expense-categories"));
+  $("#income-category").innerHTML = `<option value="">未分類</option>${state.incomeCategories.filter(c => c.active !== false).map(c => `<option value="${c.id}">${escapeHTML(c.name)}</option>`).join("")}`;
+  if (!ui.receiptLines.length) addReceiptLine(); else renderReceipt();
+}
+
+function addReceiptLine(seed = {}) {
+  ui.receiptLines.push({ id: uid("line"), amount: seed.amount || "", rate: seed.rate || 10, categoryId: seed.categoryId || "" });
+  renderReceipt();
+}
+
+function syncReceiptLinesFromDOM() {
+  $$(".receipt-line").forEach(row => {
+    const line = ui.receiptLines.find(l => l.id === row.dataset.lineId);
+    if (!line) return;
+    line.amount = row.querySelector("[data-field=amount]").value;
+    line.rate = Number(row.querySelector("[data-field=rate]").value);
+    line.categoryId = row.querySelector("[data-field=category]").value;
+  });
+}
+
+function renderReceipt() {
+  const axis = expenseAxis();
+  if (!axis) return;
+  if ($("#receipt-common-categories select")) ui.receiptCommon = readCategoryFields($("#receipt-common-categories"));
+  renderCategoryFields($("#receipt-common-categories"), ui.receiptCommon || [], { excludeAxisId: axis.id, prefix: "receipt-common" });
+  $("#receipt-lines").innerHTML = ui.receiptLines.map((line, index) => `
+    <div class="receipt-line" data-line-id="${line.id}">
+      <label>${escapeHTML(axis.name)}<select data-field="category">${categoryOptions(axis.id, line.categoryId)}</select></label>
+      <label>金額<input data-field="amount" type="text" inputmode="numeric" value="${escapeHTML(line.amount)}" placeholder="0"></label>
+      <label>税率<select data-field="rate"><option value="8" ${line.rate === 8 ? "selected" : ""}>8％</option><option value="10" ${line.rate === 10 ? "selected" : ""}>10％</option></select></label>
+      <button class="remove-line" type="button" data-remove-line="${line.id}" aria-label="${index + 1}行目を削除">×</button>
+    </div>`).join("");
+  $("#receipt-tax-panel").classList.toggle("hidden", ui.receiptPriceMode === "gross");
+  $$("#receipt-price-mode button").forEach(b => b.classList.toggle("active", b.dataset.priceMode === ui.receiptPriceMode));
+  updateReceiptCheck();
+}
+
+function receiptCalculation() {
+  syncReceiptLinesFromDOM();
+  const lines = ui.receiptLines.map(line => ({ ...line, netAmount: parseMoney(line.amount) }));
+  if (!lines.length || lines.some(line => !Number.isInteger(line.netAmount) || line.netAmount <= 0)) throw new Error("各明細の金額を入力してください");
+  if (ui.receiptPriceMode === "gross") return { lines: lines.map(line => ({ ...line, grossAmount: line.netAmount, taxAmount: null })), calculated: lines.reduce((s, l) => s + l.netAmount, 0), actual: lines.reduce((s, l) => s + l.netAmount, 0) };
+  const tax8 = parseMoney($("#receipt-tax-8").value);
+  const tax10 = parseMoney($("#receipt-tax-10").value);
+  const actual = parseMoney($("#receipt-total").value);
+  if (![tax8, tax10, actual].every(Number.isInteger)) throw new Error("税額と支払総額を入力してください");
+  const allocated = allocateReceiptTax(lines, { 8: tax8, 10: tax10 });
+  const calculated = allocated.reduce((s, l) => s + l.grossAmount, 0);
+  return { lines: allocated, calculated, actual };
+}
+
+function updateReceiptCheck() {
+  const box = $("#receipt-check");
+  if (!box || ui.receiptPriceMode === "gross") return;
+  try {
+    const { calculated, actual } = receiptCalculation();
+    const diff = actual - calculated;
+    box.classList.toggle("error", diff !== 0);
+    box.innerHTML = diff === 0 ? `計算結果 <strong>${yen(calculated)}</strong>　支払総額と一致しています。` : `計算結果 <strong>${yen(calculated)}</strong>　差額 <strong>${yen(Math.abs(diff))}</strong>（${diff > 0 ? "支払総額が多い" : "支払総額が少ない"}）`;
+  } catch (error) {
+    box.classList.remove("error"); box.textContent = "明細・税額・支払総額を入力すると確認できます。";
+  }
+}
+
+async function submitExpense(event) {
+  event.preventDefault();
+  const amount = parseMoney($("#expense-amount").value);
+  if (!Number.isInteger(amount) || amount <= 0) return toast("正しい金額を入力してください");
+  const start = $("#allocation-start").value, end = $("#allocation-end").value;
+  if ((start || end) && (!start || !end || start > end)) return toast("対象期間を確認してください");
+  if (start) { try { monthlyAllocation(amount, start, end); } catch (e) { return toast(e.message); } }
+  state.expenses.push({ id: uid("exp"), date: $("#expense-date").value, amount, categories: readCategoryFields($("#expense-categories")), memo: $("#expense-memo").value.trim(), allocationStart: start || null, allocationEnd: end || null, sourceRuleId: null, sourceOccurrence: null, createdAt: new Date().toISOString() });
+  await persist("支出を登録しました");
+  $("#expense-amount").value = ""; $("#expense-memo").value = ""; $("#allocation-start").value = ""; $("#allocation-end").value = "";
+}
+
+async function submitIncome(event) {
+  event.preventDefault();
+  const amount = parseMoney($("#income-amount").value);
+  if (!Number.isInteger(amount) || amount <= 0) return toast("正しい金額を入力してください");
+  state.incomes.push({ id: uid("inc"), date: $("#income-date").value, amount, categoryId: $("#income-category").value || null, memo: $("#income-memo").value.trim(), createdAt: new Date().toISOString() });
+  await persist("収入を登録しました");
+  $("#income-amount").value = ""; $("#income-memo").value = "";
+}
+
+async function submitReceipt(event) {
+  event.preventDefault();
+  let calc;
+  try { calc = receiptCalculation(); } catch (e) { return toast(e.message); }
+  if (calc.calculated !== calc.actual) return toast("計算結果と支払総額が一致していません");
+  const common = readCategoryFields($("#receipt-common-categories"));
+  const roleIndex = state.axes.findIndex(a => a.id === expenseAxis().id);
+  const created = calc.lines.map(line => {
+    const categories = [...common]; categories[roleIndex] = line.categoryId || null;
+    return { id: uid("exp"), date: $("#receipt-date").value, amount: line.grossAmount, categories, memo: $("#receipt-memo").value.trim(), allocationStart: null, allocationEnd: null, sourceRuleId: null, sourceOccurrence: null, createdAt: new Date().toISOString() };
+  });
+  state.expenses.push(...created);
+  await persist(`${created.length}件の支出を登録しました`);
+  ui.receiptLines = []; addReceiptLine(); $("#receipt-memo").value = ""; $("#receipt-tax-8").value = "0"; $("#receipt-tax-10").value = "0"; $("#receipt-total").value = "";
+}
+
+function shiftMonth(month, delta) {
+  const [y, m] = month.split("-").map(Number);
+  const d = new Date(Date.UTC(y, m - 1 + delta, 1));
+  return isoDate(d).slice(0, 7);
+}
+
+function renderCalendar() {
+  const month = ui.calendarMonth;
+  $("#calendar-month").textContent = formatMonthJP(month);
+  const expenses = state.expenses.filter(e => e.date.startsWith(month));
+  $("#calendar-total").textContent = yen(expenses.reduce((s, e) => s + e.amount, 0));
+  const [year, monthNum] = month.split("-").map(Number);
+  const first = new Date(Date.UTC(year, monthNum - 1, 1));
+  const gridStart = new Date(first); gridStart.setUTCDate(1 - first.getUTCDay());
+  const totals = expenses.reduce((map, e) => { (map[e.date] ||= []).push(e); return map; }, {});
+  const cells = [];
+  for (let i = 0; i < 42; i += 1) {
+    const d = new Date(gridStart); d.setUTCDate(gridStart.getUTCDate() + i);
+    const date = isoDate(d), inMonth = date.startsWith(month);
+    const total = (totals[date] || []).reduce((s, e) => s + e.amount, 0);
+    cells.push(`<button class="calendar-day ${inMonth ? "" : "other"} ${ui.selectedDay === date ? "selected" : ""}" data-day="${date}"><span class="date-num">${d.getUTCDate()}</span>${total ? `<span class="day-amount">${yen(total)}</span>` : ""}</button>`);
+  }
+  $("#calendar-grid").innerHTML = cells.join("");
+  renderDayDetails();
+}
+
+function renderDayDetails() {
+  const box = $("#day-details");
+  if (!ui.selectedDay) { box.innerHTML = `<div class="empty-state">日付をタップすると、その日の支出が表示されます。</div>`; return; }
+  const expenses = state.expenses.filter(e => e.date === ui.selectedDay);
+  const total = expenses.reduce((s, e) => s + e.amount, 0);
+  box.innerHTML = `<div class="day-header"><h3>${formatDateJP(ui.selectedDay)}</h3><strong>${yen(total)}</strong></div>` + (expenses.length ? expenses.map(e => `<button class="expense-row" data-edit-expense="${e.id}"><span>${escapeHTML(categoryPath(e.categories[state.axes.findIndex(a => a.id === expenseAxis().id)]) || "未分類")}</span><strong>${yen(e.amount)}</strong><small>${escapeHTML(e.memo || categorySummary(e))}</small></button>`).join("") : `<div class="empty-state">支出はありません。</div>`);
+}
+
+function categoryMatches(selectedId, actualId) {
+  if (!selectedId) return true;
+  let current = categoryById(actualId);
+  while (current) { if (current.id === selectedId) return true; current = categoryById(current.parentId); }
+  return false;
+}
+
+function categoryAtLevel(actualId, level) {
+  let current = categoryById(actualId);
+  if (!current) return null;
+  while (current && current.level > level) current = categoryById(current.parentId);
+  return current?.level === level ? current : null;
+}
+
+function summaryBounds() {
+  return periodBounds(ui.summaryPeriod, ui.summaryAnchor, $("#summary-start")?.value || `${now.slice(0,7)}-01`, $("#summary-end")?.value || now);
+}
+
+function renderSummaryControls() {
+  $("#summary-axis").innerHTML = state.axes.map(a => `<option value="${a.id}" ${ui.summaryAxis === a.id ? "selected" : ""}>${escapeHTML(a.name)}</option>`).join("");
+  $("#summary-level").value = String(ui.summaryLevel);
+  renderCategoryFields($("#summary-filters"), state.axes.map(a => ui.summaryFilters[a.id] || null), { includeAll: true, prefix: "filter" });
+  $("#summary-filters").querySelectorAll("select").forEach(select => { select.name = select.dataset.axisId; });
+}
+
+function renderSummary() {
+  renderSummaryControls();
+  $$("#summary-period-mode button").forEach(b => b.classList.toggle("active", b.dataset.period === ui.summaryPeriod));
+  $$("#summary-basis button").forEach(b => b.classList.toggle("active", b.dataset.basis === ui.summaryBasis));
+  $("#custom-range").classList.toggle("hidden", ui.summaryPeriod !== "custom");
+  const bounds = summaryBounds();
+  if (ui.summaryPeriod === "month") $("#summary-period-title").textContent = formatMonthJP(ui.summaryAnchor);
+  else if (ui.summaryPeriod === "year") $("#summary-period-title").textContent = `${ui.summaryAnchor.slice(0, 4)}年`;
+  else $("#summary-period-title").textContent = bounds.start && bounds.end ? `${bounds.start.replaceAll("-", "/")}〜${bounds.end.replaceAll("-", "/")}` : "期間を選択";
+  if (!bounds.start || !bounds.end || bounds.start > bounds.end) { $("#summary-chart").innerHTML = `<div class="empty-state">集計期間を確認してください。</div>`; return; }
+  const axisIndex = state.axes.findIndex(a => a.id === ui.summaryAxis);
+  const rows = new Map();
+  let total = 0;
+  for (const expense of state.expenses) {
+    const passes = state.axes.every((axis, i) => categoryMatches(ui.summaryFilters[axis.id], expense.categories[i]));
+    if (!passes) continue;
+    const amount = expenseAmountInPeriod(expense, bounds.start, bounds.end, ui.summaryBasis);
+    if (!amount) continue;
+    total += amount;
+    const group = categoryAtLevel(expense.categories[axisIndex], ui.summaryLevel);
+    const key = group?.id || "unassigned";
+    const label = group?.name || (ui.summaryLevel === 1 ? "未分類" : `${["", "", "中", "小"][ui.summaryLevel]}分類未指定`);
+    rows.set(key, { label, amount: (rows.get(key)?.amount || 0) + amount });
+  }
+  $("#summary-total").textContent = yen(total);
+  $("#summary-basis-label").textContent = ui.summaryBasis === "payment" ? "支払額の合計" : "期間配分した経費";
+  const sorted = [...rows.values()].sort((a, b) => b.amount - a.amount);
+  const max = sorted[0]?.amount || 1;
+  $("#summary-chart").innerHTML = sorted.length ? sorted.map(r => `<div class="chart-row"><span class="chart-label">${escapeHTML(r.label)}</span><div class="bar-track"><div class="bar" style="width:${Math.max(1, r.amount / max * 100)}%"></div></div><strong class="chart-value">${yen(r.amount)}</strong></div>`).join("") : `<div class="empty-state">この期間の支出はありません。</div>`;
+}
+
+function renderRecords() {
+  $$("#record-kind button").forEach(b => b.classList.toggle("active", b.dataset.kind === ui.recordsKind));
+  $("#records-month").value = ui.recordsMonth;
+  const records = (ui.recordsKind === "expense" ? state.expenses : state.incomes).filter(r => r.date.startsWith(ui.recordsMonth)).sort((a, b) => b.date.localeCompare(a.date) || String(b.createdAt).localeCompare(String(a.createdAt)));
+  const total = records.reduce((sum,r)=>sum+r.amount,0);
+  $("#records-list").innerHTML = records.length ? `<div class="summary-hero"><span>${ui.recordsKind === "expense" ? "この月の支出" : "この月の収入"}</span><strong>${yen(total)}</strong></div>` + records.map(r => {
+    const detail = ui.recordsKind === "expense" ? categorySummary(r) : (state.incomeCategories.find(c => c.id === r.categoryId)?.name || "未分類");
+    return `<button class="record-card" data-edit-${ui.recordsKind}="${r.id}"><span><span class="date">${r.date.replaceAll("-", "/")}</span><br><strong>${escapeHTML(r.memo || detail)}</strong></span><strong>${yen(r.amount)}</strong><small>${escapeHTML(detail)}${r.allocationStart ? `・配分 ${r.allocationStart}〜${r.allocationEnd}` : ""}</small></button>`;
+  }).join("") : `<div class="panel empty-state">この月の記録はありません。</div>`;
+}
+
+function openExpenseDialog(id) {
+  const expense = state.expenses.find(e => e.id === id); if (!expense) return;
+  const dialog = $("#record-dialog"); dialog.dataset.kind = "expense"; dialog.dataset.id = id;
+  $("#dialog-title").textContent = "支出を編集";
+  $("#dialog-fields").innerHTML = `<label>支払日<input id="edit-date" type="date" value="${expense.date}"></label><label>金額<input id="edit-amount" type="text" inputmode="numeric" value="${expense.amount.toLocaleString("ja-JP")}"></label><div id="edit-categories" class="category-fields"></div><label>メモ<textarea id="edit-memo" rows="2">${escapeHTML(expense.memo)}</textarea></label><div class="two-col"><label>配分開始<input id="edit-allocation-start" type="date" value="${expense.allocationStart || ""}"></label><label>配分終了<input id="edit-allocation-end" type="date" value="${expense.allocationEnd || ""}"></label></div>`;
+  renderCategoryFields($("#edit-categories"), expense.categories, { prefix: "edit" });
+  dialog.showModal();
+}
+
+function openIncomeDialog(id) {
+  const income = state.incomes.find(e => e.id === id); if (!income) return;
+  const dialog = $("#record-dialog"); dialog.dataset.kind = "income"; dialog.dataset.id = id;
+  $("#dialog-title").textContent = "収入を編集";
+  $("#dialog-fields").innerHTML = `<label>日付<input id="edit-date" type="date" value="${income.date}"></label><label>金額<input id="edit-amount" type="text" inputmode="numeric" value="${income.amount.toLocaleString("ja-JP")}"></label><label>分類<select id="edit-income-category"><option value="">未分類</option>${state.incomeCategories.filter(c => c.active !== false || c.id === income.categoryId).map(c => `<option value="${c.id}" ${c.id === income.categoryId ? "selected" : ""}>${escapeHTML(c.name)}</option>`).join("")}</select></label><label>メモ<textarea id="edit-memo" rows="2">${escapeHTML(income.memo)}</textarea></label>`;
+  dialog.showModal();
+}
+
+async function saveDialogRecord(event) {
+  event.preventDefault();
+  const dialog = $("#record-dialog"), kind = dialog.dataset.kind, id = dialog.dataset.id;
+  const amount = parseMoney($("#edit-amount").value);
+  if (!Number.isInteger(amount) || amount <= 0) return toast("正しい金額を入力してください");
+  if (kind === "expense") {
+    const record = state.expenses.find(r => r.id === id);
+    const start = $("#edit-allocation-start").value, end = $("#edit-allocation-end").value;
+    if ((start || end) && (!start || !end || start > end)) return toast("対象期間を確認してください");
+    Object.assign(record, { date: $("#edit-date").value, amount, categories: readCategoryFields($("#edit-categories")), memo: $("#edit-memo").value.trim(), allocationStart: start || null, allocationEnd: end || null });
+  } else {
+    Object.assign(state.incomes.find(r => r.id === id), { date: $("#edit-date").value, amount, categoryId: $("#edit-income-category").value || null, memo: $("#edit-memo").value.trim() });
+  }
+  await persist("記録を更新しました"); dialog.close(); renderRecords(); if (ui.screen === "calendar") renderCalendar();
+}
+
+async function deleteDialogRecord() {
+  const dialog = $("#record-dialog"), kind = dialog.dataset.kind, id = dialog.dataset.id;
+  if (!confirm("この記録を削除しますか？")) return;
+  if (kind === "expense") {
+    state.expenses = state.expenses.filter(r => r.id !== id);
+    const log = state.recurringLogs.find(l => l.expenseId === id); if (log) { log.expenseId = null; log.status = "deleted"; }
+  } else state.incomes = state.incomes.filter(r => r.id !== id);
+  await persist("記録を削除しました"); dialog.close(); renderRecords(); if (ui.screen === "calendar") renderCalendar();
+}
+
+function ruleOccurrences(rule, through = now) {
+  const end = rule.endDate && rule.endDate < through ? rule.endDate : through;
+  if (!rule.startDate || rule.startDate > end) return [];
+  const dates = [];
+  if (rule.cadence === "weekly") {
+    for (let date = rule.startDate, count = 0; date <= end && count < 10000; date = addDays(date, 7 * rule.interval), count += 1) dates.push(date);
+  } else if (rule.cadence === "yearly") {
+    const startYear = Number(rule.startDate.slice(0, 4));
+    for (let year = startYear, count = 0; year <= Number(end.slice(0,4)) && count < 1000; year += rule.interval, count += 1) {
+      const month = Number(rule.monthOfYear || rule.startDate.slice(5, 7));
+      const max = new Date(Date.UTC(year, month, 0)).getUTCDate();
+      const day = Math.min(Number(rule.dayOfMonth || rule.startDate.slice(8, 10)), max);
+      const date = `${year}-${String(month).padStart(2,"0")}-${String(day).padStart(2,"0")}`;
+      if (date >= rule.startDate && date <= end) dates.push(date);
+    }
+  } else {
+    const [sy, sm] = rule.startDate.slice(0, 7).split("-").map(Number);
+    for (let offset = 0, count = 0; count < 10000; offset += rule.interval, count += 1) {
+      const base = new Date(Date.UTC(sy, sm - 1 + offset, 1));
+      const year = base.getUTCFullYear(), month = base.getUTCMonth() + 1;
+      const max = new Date(Date.UTC(year, month, 0)).getUTCDate();
+      const day = Math.min(Number(rule.dayOfMonth || rule.startDate.slice(8, 10)), max);
+      const date = `${year}-${String(month).padStart(2,"0")}-${String(day).padStart(2,"0")}`;
+      if (date > end) break;
+      if (date >= rule.startDate) dates.push(date);
+    }
+  }
+  return dates;
+}
+
+async function processRecurring() {
+  let added = 0;
+  for (const rule of state.recurringRules.filter(r => r.active !== false)) {
+    for (const date of ruleOccurrences(rule)) {
+      if (state.recurringLogs.some(log => log.ruleId === rule.id && log.occurrenceDate === date)) continue;
+      const expenseId = uid("exp");
+      state.expenses.push({ id: expenseId, date, amount: rule.amount, categories: [...rule.categories], memo: rule.memo || rule.name, allocationStart: null, allocationEnd: null, sourceRuleId: rule.id, sourceOccurrence: date, createdAt: new Date().toISOString() });
+      state.recurringLogs.push({ ruleId: rule.id, occurrenceDate: date, expenseId, status: "generated" });
+      added += 1;
+    }
+  }
+  if (added) { await persist(); toast(`定額支出を${added}件補完しました`); }
+}
+
+function renderSettings() {
+  if (!ui.settingsView) { $(".settings-menu").classList.remove("hidden"); $("#settings-detail").innerHTML = ""; return; }
+  $(".settings-menu").classList.add("hidden");
+  const renderers = { categories: renderCategorySettings, recurring: renderRecurringSettings, "income-categories": renderIncomeCategorySettings, data: renderDataSettings, install: renderInstallSettings };
+  renderers[ui.settingsView]?.();
+}
+
+function settingsHeader(title) {
+  return `<div class="panel-inline"><button class="text-button" data-settings-back>‹ 戻る</button><strong>${escapeHTML(title)}</strong><span></span></div>`;
+}
+
+function renderCategorySettings() {
+  const detail = $("#settings-detail");
+  detail.innerHTML = settingsHeader("分類軸と項目") + `<div class="panel compact-controls"><label>レシート明細で変える軸<select id="receipt-axis-setting">${state.axes.map(a => `<option value="${a.id}" ${a.id === expenseAxis()?.id ? "selected" : ""}>${escapeHTML(a.name)}</option>`).join("")}</select></label><p class="hint">レシート入力で、明細ごとに選ぶ分類軸です。</p></div>` + state.axes.map(axis => {
+    const categories = activeCategories(axis.id);
+    return `<div class="panel axis-card" data-axis-card="${axis.id}"><label>分類軸の名前<input data-axis-name="${axis.id}" value="${escapeHTML(axis.name)}"></label><ul class="tree-list">${categories.map(c => `<li class="depth-${c.level}"><span>${escapeHTML(c.name)}</span>${c.level < 3 ? `<button class="mini-button" data-add-child="${c.id}">子を追加</button>` : ""}<button class="mini-button" data-rename-cat="${c.id}">変更</button><button class="mini-button" data-delete-cat="${c.id}">削除</button></li>`).join("")}</ul><button class="secondary" data-add-root="${axis.id}">＋ 大分類を追加</button></div>`;
+  }).join("");
+}
+
+async function addCategory(axisId, parentId = null) {
+  const parent = parentId ? categoryById(parentId) : null;
+  const name = prompt(parent ? `${parent.name}の下に追加する分類名` : "大分類の名前");
+  if (!name?.trim()) return;
+  state.categories.push({ id: uid("cat"), axisId, parentId: parent?.id || null, level: parent ? parent.level + 1 : 1, name: name.trim(), active: true });
+  await persist("分類を追加しました"); renderCategorySettings(); renderEntry();
+}
+
+async function renameCategory(id) {
+  const category = categoryById(id); if (!category) return;
+  const name = prompt("分類名を変更", category.name);
+  if (!name?.trim()) return;
+  category.name = name.trim(); await persist("分類名を変更しました"); renderCategorySettings(); renderEntry();
+}
+
+async function deleteCategory(id) {
+  const category = categoryById(id); if (!category) return;
+  if (state.categories.some(c => c.parentId === id && c.active !== false)) return toast("先に子分類を削除してください");
+  const used = state.expenses.some(e => e.categories.includes(id)) || state.recurringRules.some(r => r.categories.includes(id));
+  if (!confirm(used ? "この分類を一覧から非表示にします。既存の記録は分類名を保ったまま集計されます。" : "この分類を削除しますか？")) return;
+  category.active = false; await persist("分類を非表示にしました"); renderCategorySettings(); renderEntry();
+}
+
+function renderIncomeCategorySettings() {
+  $("#settings-detail").innerHTML = settingsHeader("収入の分類") + `<div class="panel"><ul class="tree-list">${state.incomeCategories.filter(c => c.active !== false).map(c => `<li><span>${escapeHTML(c.name)}</span><button class="mini-button" data-rename-income-cat="${c.id}">変更</button><button class="mini-button" data-delete-income-cat="${c.id}">削除</button></li>`).join("")}</ul><button class="secondary" id="add-income-category">＋ 分類を追加</button></div>`;
+}
+
+function ruleCadenceLabel(rule) {
+  if (rule.cadence === "weekly") return rule.interval === 1 ? "毎週" : `${rule.interval}週ごと`;
+  if (rule.cadence === "yearly") return rule.interval === 1 ? "毎年" : `${rule.interval}年ごと`;
+  return rule.interval === 1 ? "毎月" : `${rule.interval}か月ごと`;
+}
+
+function renderRecurringSettings() {
+  $("#settings-detail").innerHTML = settingsHeader("定額支出の自動登録") + `<div class="panel"><button class="primary large" id="new-rule">新しい自動登録を作る</button></div><div id="rule-editor"></div>` + state.recurringRules.sort((a,b) => a.name.localeCompare(b.name,"ja")).map(rule => `<div class="panel rule-card ${rule.active === false ? "inactive" : ""}"><div class="form-heading"><strong>${escapeHTML(rule.name)}</strong><strong>${yen(rule.amount)}</strong></div><p class="rule-meta">${ruleCadenceLabel(rule)}・${rule.startDate}から${rule.endDate ? ` ${rule.endDate}まで` : " 継続"}</p><div class="two-col"><button class="secondary" data-edit-rule="${rule.id}">編集</button><button class="${rule.active === false ? "secondary" : "danger"}" data-toggle-rule="${rule.id}">${rule.active === false ? "再開" : "停止"}</button></div></div>`).join("");
+}
+
+function showRuleEditor(id = null) {
+  const rule = id ? state.recurringRules.find(r => r.id === id) : null;
+  const seed = rule || { name: "", amount: "", cadence: "monthly", interval: 1, dayOfMonth: Number(now.slice(8,10)), monthOfYear: Number(now.slice(5,7)), startDate: now, endDate: "", categories: state.axes.map(() => null), memo: "", active: true };
+  $("#rule-editor").innerHTML = `<form id="rule-form" class="panel form-stack" data-rule-id="${rule?.id || ""}"><h2>${rule ? "自動登録を編集" : "自動登録を作成"}</h2><label>名前<input id="rule-name" value="${escapeHTML(seed.name)}" required placeholder="例：家賃"></label><label>金額<input id="rule-amount" type="text" inputmode="numeric" value="${escapeHTML(seed.amount)}" required></label><div class="two-col"><label>繰り返し<select id="rule-cadence"><option value="monthly" ${seed.cadence === "monthly" ? "selected" : ""}>月ごと</option><option value="weekly" ${seed.cadence === "weekly" ? "selected" : ""}>週ごと</option><option value="yearly" ${seed.cadence === "yearly" ? "selected" : ""}>年ごと</option></select></label><label>間隔<input id="rule-interval" type="number" min="1" max="120" value="${seed.interval}" required></label></div><div class="two-col"><label>毎月・毎年の日<input id="rule-day" type="number" min="1" max="31" value="${seed.dayOfMonth}"></label><label>毎年の月<input id="rule-month" type="number" min="1" max="12" value="${seed.monthOfYear}"></label></div><div class="two-col"><label>開始日<input id="rule-start" type="date" value="${seed.startDate}" required></label><label>終了日（任意）<input id="rule-end" type="date" value="${seed.endDate || ""}"></label></div><div id="rule-categories" class="category-fields"></div><label>メモ<textarea id="rule-memo" rows="2">${escapeHTML(seed.memo)}</textarea></label><div class="two-col"><button type="button" class="secondary" id="cancel-rule">キャンセル</button><button type="submit" class="primary">保存</button></div></form>`;
+  renderCategoryFields($("#rule-categories"), seed.categories, { prefix: "rule" });
+  $("#rule-editor").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+async function submitRule(event) {
+  event.preventDefault();
+  const form = event.currentTarget, id = form.dataset.ruleId;
+  const amount = parseMoney($("#rule-amount").value), interval = Number($("#rule-interval").value), day = Number($("#rule-day").value), month = Number($("#rule-month").value);
+  const start = $("#rule-start").value, end = $("#rule-end").value;
+  if (!Number.isInteger(amount) || amount <= 0 || !Number.isInteger(interval) || interval < 1) return toast("金額と間隔を確認してください");
+  if (end && end < start) return toast("終了日は開始日以降にしてください");
+  if (day < 1 || day > 31 || month < 1 || month > 12) return toast("日と月を確認してください");
+  const data = { id: id || uid("rule"), name: $("#rule-name").value.trim(), amount, cadence: $("#rule-cadence").value, interval, dayOfMonth: day, monthOfYear: month, startDate: start, endDate: end || null, categories: readCategoryFields($("#rule-categories")), memo: $("#rule-memo").value.trim(), active: true };
+  if (id) Object.assign(state.recurringRules.find(r => r.id === id), data); else state.recurringRules.push(data);
+  await persist("自動登録を保存しました"); await processRecurring(); renderRecurringSettings();
+}
+
+function exportRows() {
+  const expenseCols = ["id","date","amount","memo",...state.axes.flatMap((a,i) => [`axis${i+1}_id`,`axis${i+1}_name`]),"allocation_start","allocation_end","source_rule_id","source_occurrence","created_at"];
+  const expenses = state.expenses.map(e => ({ id:e.id,date:e.date,amount:e.amount,memo:e.memo,...Object.fromEntries(state.axes.flatMap((a,i)=>[[`axis${i+1}_id`,e.categories[i]||""],[`axis${i+1}_name`,e.categories[i]?categoryPath(e.categories[i]):""]])),allocation_start:e.allocationStart||"",allocation_end:e.allocationEnd||"",source_rule_id:e.sourceRuleId||"",source_occurrence:e.sourceOccurrence||"",created_at:e.createdAt||"" }));
+  return [
+    { name:"manifest.csv", content:toCSV([{format:"toshikakeibo",schema_version:state.schemaVersion,exported_at:new Date().toISOString()}],["format","schema_version","exported_at"]) },
+    { name:"README.csv", content:toCSV([{item:"文字コード",value:"UTF-8（BOM付き）"},{item:"日付形式",value:"YYYY-MM-DD"},{item:"金額",value:"日本円・整数"},{item:"復元方式",value:"全体置き換え"},{item:"レシート情報",value:"登録後は保持しない"}],["item","value"]) },
+    { name:"axes.csv", content:toCSV(state.axes.map((a,i)=>({id:a.id,position:i+1,name:a.name,receipt_axis:a.id===expenseAxis()?.id})),["id","position","name","receipt_axis"]) },
+    { name:"categories.csv", content:toCSV(state.categories.map(c=>({id:c.id,axis_id:c.axisId,parent_id:c.parentId||"",level:c.level,name:c.name,active:c.active!==false})),["id","axis_id","parent_id","level","name","active"]) },
+    { name:"expenses.csv", content:toCSV(expenses,expenseCols) },
+    { name:"income_categories.csv", content:toCSV(state.incomeCategories.map(c=>({id:c.id,name:c.name,active:c.active!==false})),["id","name","active"]) },
+    { name:"incomes.csv", content:toCSV(state.incomes.map(i=>({id:i.id,date:i.date,amount:i.amount,category_id:i.categoryId||"",category_name:state.incomeCategories.find(c=>c.id===i.categoryId)?.name||"",memo:i.memo,created_at:i.createdAt||""})),["id","date","amount","category_id","category_name","memo","created_at"]) },
+    { name:"recurring_rules.csv", content:toCSV(state.recurringRules.map(r=>({id:r.id,name:r.name,amount:r.amount,cadence:r.cadence,interval:r.interval,day_of_month:r.dayOfMonth,month_of_year:r.monthOfYear,start_date:r.startDate,end_date:r.endDate||"",memo:r.memo,active:r.active!==false,...Object.fromEntries(state.axes.map((a,i)=>[`axis${i+1}_id`,r.categories[i]||""]))})),["id","name","amount","cadence","interval","day_of_month","month_of_year","start_date","end_date","memo","active",...state.axes.map((a,i)=>`axis${i+1}_id`)]) },
+    { name:"recurring_logs.csv", content:toCSV(state.recurringLogs.map(l=>({rule_id:l.ruleId,occurrence_date:l.occurrenceDate,expense_id:l.expenseId||"",status:l.status})),["rule_id","occurrence_date","expense_id","status"]) }
+  ];
+}
+
+function renderDataSettings() {
+  $("#settings-detail").innerHTML = settingsHeader("データの書き出し・復元") + `<div class="panel form-stack"><h2>完全バックアップ</h2><p class="hint">記録、分類、固定費の期間、自動登録と実行済み情報をCSV一式に保存します。レシートのまとまりは含みません。</p><div class="data-actions"><button class="primary" id="export-data">ZIPを書き出す</button><label>ZIPから復元<input id="import-data" type="file" accept=".zip,application/zip"></label></div></div><div class="panel"><h2>復元時の動作</h2><p class="hint">読み込んだファイルを検証した後、現在のデータをすべて置き換えます。途中で失敗した場合は置き換えません。</p></div>`;
+}
+
+function exportData() {
+  const blob = createZip(exportRows());
+  downloadBlob(blob, `家計簿バックアップ_${todayISO().replaceAll("-","")}.zip`);
+  toast("バックアップを書き出しました");
+}
+
+const bool = value => value === "true" || value === "1";
+const validDate = value => /^\d{4}-\d{2}-\d{2}$/.test(value) && isoDate(parseISO(value)) === value;
+
+function validateImported(next) {
+  if (next.axes.length !== 5) throw new Error("分類軸は5つ必要です");
+  const unique = list => new Set(list).size === list.length;
+  if (!unique(next.axes.map(a=>a.id)) || !unique(next.categories.map(c=>c.id)) || !unique(next.expenses.map(e=>e.id))) throw new Error("識別子が重複しています");
+  const axisIds = new Set(next.axes.map(a=>a.id)), categoryIds = new Set(next.categories.map(c=>c.id)), ruleIds = new Set(next.recurringRules.map(r=>r.id)), incomeCategoryIds = new Set(next.incomeCategories.map(c=>c.id)), expenseIds = new Set(next.expenses.map(e=>e.id));
+  for (const c of next.categories) {
+    if (!axisIds.has(c.axisId) || ![1,2,3].includes(c.level)) throw new Error("分類データの参照が不正です");
+    if (c.parentId && !categoryIds.has(c.parentId)) throw new Error("親分類が見つかりません");
+    if (c.parentId) { const parent=next.categories.find(p=>p.id===c.parentId); if(parent.axisId!==c.axisId || parent.level!==c.level-1) throw new Error("分類の階層が不正です"); }
+  }
+  for (const e of next.expenses) {
+    if (!validDate(e.date) || !Number.isInteger(e.amount) || e.amount <= 0) throw new Error("支出データが不正です");
+    if (e.categories.length !== 5 || e.categories.some(id=>id && !categoryIds.has(id))) throw new Error("支出の分類が不正です");
+    if ((e.allocationStart || e.allocationEnd) && (!validDate(e.allocationStart) || !validDate(e.allocationEnd) || e.allocationStart > e.allocationEnd)) throw new Error("配分期間が不正です");
+  }
+  for (const i of next.incomes) if (!validDate(i.date) || !Number.isInteger(i.amount) || i.amount<=0 || (i.categoryId && !incomeCategoryIds.has(i.categoryId))) throw new Error("収入データが不正です");
+  for (const r of next.recurringRules) if (!ruleIds.has(r.id) || !Number.isInteger(r.amount) || r.amount <= 0 || !["weekly","monthly","yearly"].includes(r.cadence)) throw new Error("自動登録データが不正です");
+  for (const l of next.recurringLogs) if (!ruleIds.has(l.ruleId) || !validDate(l.occurrenceDate) || !["generated","deleted"].includes(l.status) || (l.expenseId && !expenseIds.has(l.expenseId))) throw new Error("自動登録の履歴が不正です");
+}
+
+async function importData(file) {
+  if (!file) return;
+  try {
+    const files = await readZip(file);
+    const required = ["manifest.csv","axes.csv","categories.csv","expenses.csv","income_categories.csv","incomes.csv","recurring_rules.csv","recurring_logs.csv"];
+    if (required.some(name => !(name in files))) throw new Error("必要なCSVが不足しています");
+    const manifest = parseCSV(files["manifest.csv"])[0];
+    if (manifest?.format !== "toshikakeibo" || Number(manifest.schema_version) !== 1) throw new Error("対応していないバックアップ形式です");
+    const axesRows=parseCSV(files["axes.csv"]).sort((a,b)=>Number(a.position)-Number(b.position));
+    const axes=axesRows.map(a=>({id:a.id,name:a.name,expenseRole:bool(a.receipt_axis)}));
+    const cats=parseCSV(files["categories.csv"]).map(c=>({id:c.id,axisId:c.axis_id,parentId:c.parent_id||null,level:Number(c.level),name:c.name,active:bool(c.active)}));
+    const expenses=parseCSV(files["expenses.csv"]).map(e=>({id:e.id,date:e.date,amount:Number(e.amount),memo:e.memo,categories:axes.map((a,i)=>e[`axis${i+1}_id`]||null),allocationStart:e.allocation_start||null,allocationEnd:e.allocation_end||null,sourceRuleId:e.source_rule_id||null,sourceOccurrence:e.source_occurrence||null,createdAt:e.created_at||""}));
+    const incomeCategories=parseCSV(files["income_categories.csv"]).map(c=>({id:c.id,name:c.name,active:bool(c.active)}));
+    const incomes=parseCSV(files["incomes.csv"]).map(i=>({id:i.id,date:i.date,amount:Number(i.amount),categoryId:i.category_id||null,memo:i.memo,createdAt:i.created_at||""}));
+    const recurringRules=parseCSV(files["recurring_rules.csv"]).map(r=>({id:r.id,name:r.name,amount:Number(r.amount),cadence:r.cadence,interval:Number(r.interval),dayOfMonth:Number(r.day_of_month),monthOfYear:Number(r.month_of_year),startDate:r.start_date,endDate:r.end_date||null,memo:r.memo,active:bool(r.active),categories:axes.map((a,i)=>r[`axis${i+1}_id`]||null)}));
+    const recurringLogs=parseCSV(files["recurring_logs.csv"]).map(l=>({ruleId:l.rule_id,occurrenceDate:l.occurrence_date,expenseId:l.expense_id||null,status:l.status}));
+    const next={schemaVersion:1,axes,categories:cats,incomeCategories,expenses,incomes,recurringRules,recurringLogs,settings:{receiptAxisId:axes.find(a=>a.expenseRole)?.id||axes[0].id}};
+    validateImported(next);
+    if (!confirm(`支出${expenses.length}件、収入${incomes.length}件を復元し、現在の全データを置き換えます。よろしいですか？`)) return;
+    await saveState(next); state=next; await processRecurring(); renderEntry(); renderSettings(); toast("データを復元しました");
+  } catch (error) { toast(`復元できません: ${error.message}`); }
+}
+
+function renderInstallSettings() {
+  $("#settings-detail").innerHTML = settingsHeader("iPhoneへの追加方法") + `<div class="panel"><ol><li>Safariでこのアプリを開きます。</li><li>画面下の共有ボタンをタップします。</li><li>「ホーム画面に追加」を選びます。</li><li>追加した「家計簿」アイコンから一度起動します。</li></ol><p class="hint">初回表示後は、インターネットがない場所でも入力・閲覧できます。データはこのiPhoneのこのアプリ内に保存されます。</p></div>`;
+}
+
+function bindEvents() {
+  $$(".bottom-nav button").forEach(b => b.addEventListener("click", () => setScreen(b.dataset.screen)));
+  $("#quick-settings").addEventListener("click", () => setScreen("settings"));
+  $$("#entry-mode button").forEach(b => b.addEventListener("click", () => setEntryMode(b.dataset.mode)));
+  $("#expense-form").addEventListener("submit", submitExpense); $("#income-form").addEventListener("submit", submitIncome); $("#receipt-form").addEventListener("submit", submitReceipt);
+  $("#add-receipt-line").addEventListener("click", () => { syncReceiptLinesFromDOM(); addReceiptLine(); });
+  $("#receipt-lines").addEventListener("click", e => { const id=e.target.dataset.removeLine; if(!id)return; syncReceiptLinesFromDOM(); ui.receiptLines=ui.receiptLines.filter(l=>l.id!==id); if(!ui.receiptLines.length)ui.receiptLines.push({id:uid("line"),amount:"",rate:10,categoryId:""}); renderReceipt(); });
+  $("#receipt-lines").addEventListener("input", updateReceiptCheck); $("#receipt-tax-panel").addEventListener("input", updateReceiptCheck);
+  $$("#receipt-price-mode button").forEach(b=>b.addEventListener("click",()=>{syncReceiptLinesFromDOM();ui.receiptPriceMode=b.dataset.priceMode;renderReceipt();}));
+  document.addEventListener("blur", e => { if (e.target.matches('input[inputmode="numeric"]')) formatMoneyInput(e.target); }, true);
+  $$('[data-cal-shift]').forEach(b=>b.addEventListener("click",()=>{ui.calendarMonth=shiftMonth(ui.calendarMonth,Number(b.dataset.calShift));ui.selectedDay=null;renderCalendar();}));
+  $("#calendar-month").addEventListener("click",()=>{ui.calendarMonth=now.slice(0,7);ui.selectedDay=null;renderCalendar();});
+  $("#calendar-grid").addEventListener("click",e=>{const b=e.target.closest("[data-day]");if(!b)return;ui.selectedDay=b.dataset.day;if(!ui.selectedDay.startsWith(ui.calendarMonth))ui.calendarMonth=ui.selectedDay.slice(0,7);renderCalendar();});
+  document.addEventListener("click",e=>{const exp=e.target.closest("[data-edit-expense]");const inc=e.target.closest("[data-edit-income]");if(exp)openExpenseDialog(exp.dataset.editExpense);if(inc)openIncomeDialog(inc.dataset.editIncome);});
+  $$("#summary-period-mode button").forEach(b=>b.addEventListener("click",()=>{ui.summaryPeriod=b.dataset.period;renderSummary();}));
+  $$("#summary-basis button").forEach(b=>b.addEventListener("click",()=>{ui.summaryBasis=b.dataset.basis;renderSummary();}));
+  $$('[data-summary-shift]').forEach(b=>b.addEventListener("click",()=>shiftSummary(Number(b.dataset.summaryShift))));
+  $("#summary-axis").addEventListener("change",e=>{ui.summaryAxis=e.target.value;renderSummary();}); $("#summary-level").addEventListener("change",e=>{ui.summaryLevel=Number(e.target.value);renderSummary();});
+  $("#summary-filters").addEventListener("change",e=>{if(e.target.dataset.axisId){ui.summaryFilters[e.target.dataset.axisId]=e.target.value||null;renderSummary();}});
+  $("#custom-range").addEventListener("change",renderSummary);
+  let touchX=null; $("#screen-summary").addEventListener("touchstart",e=>touchX=e.changedTouches[0].clientX,{passive:true}); $("#screen-summary").addEventListener("touchend",e=>{if(touchX===null)return;const dx=e.changedTouches[0].clientX-touchX;touchX=null;if(Math.abs(dx)>55)shiftSummary(dx<0?1:-1);},{passive:true});
+  $$("#record-kind button").forEach(b=>b.addEventListener("click",()=>{ui.recordsKind=b.dataset.kind;renderRecords();})); $("#records-month").addEventListener("change",e=>{ui.recordsMonth=e.target.value;renderRecords();});
+  $("#record-dialog-form").addEventListener("submit",saveDialogRecord); $("#delete-record").addEventListener("click",deleteDialogRecord);
+  $("#screen-settings").addEventListener("click",handleSettingsClick); $("#screen-settings").addEventListener("change",handleSettingsChange); $("#screen-settings").addEventListener("submit",e=>{if(e.target.id==="rule-form")submitRule(e);});
+}
+
+function shiftSummary(delta) {
+  if (ui.summaryPeriod === "custom") return;
+  ui.summaryAnchor = ui.summaryPeriod === "year" ? `${Number(ui.summaryAnchor.slice(0,4))+delta}-${ui.summaryAnchor.slice(5)}` : shiftMonth(ui.summaryAnchor,delta);
+  renderSummary();
+}
+
+async function handleSettingsClick(e) {
+  const view=e.target.closest("[data-settings-view]"); if(view){ui.settingsView=view.dataset.settingsView;renderSettings();return;}
+  if(e.target.closest("[data-settings-back]")){ui.settingsView=null;renderSettings();return;}
+  const root=e.target.closest("[data-add-root]");if(root)return addCategory(root.dataset.addRoot);
+  const child=e.target.closest("[data-add-child]");if(child){const c=categoryById(child.dataset.addChild);return addCategory(c.axisId,c.id);}
+  const rename=e.target.closest("[data-rename-cat]");if(rename)return renameCategory(rename.dataset.renameCat);
+  const del=e.target.closest("[data-delete-cat]");if(del)return deleteCategory(del.dataset.deleteCat);
+  if(e.target.id==="add-income-category"){
+    const name=prompt("収入の分類名");if(name?.trim()){state.incomeCategories.push({id:uid("income_cat"),name:name.trim(),active:true});await persist("分類を追加しました");renderIncomeCategorySettings();renderEntry();}return;
+  }
+  const ri=e.target.closest("[data-rename-income-cat]");if(ri){const c=state.incomeCategories.find(x=>x.id===ri.dataset.renameIncomeCat);const name=prompt("分類名を変更",c.name);if(name?.trim()){c.name=name.trim();await persist("分類名を変更しました");renderIncomeCategorySettings();renderEntry();}return;}
+  const di=e.target.closest("[data-delete-income-cat]");if(di){const c=state.incomeCategories.find(x=>x.id===di.dataset.deleteIncomeCat);if(confirm("この分類を非表示にしますか？")){c.active=false;await persist("分類を非表示にしました");renderIncomeCategorySettings();renderEntry();}return;}
+  if(e.target.id==="new-rule")return showRuleEditor();
+  const er=e.target.closest("[data-edit-rule]");if(er)return showRuleEditor(er.dataset.editRule);
+  const tr=e.target.closest("[data-toggle-rule]");if(tr){const r=state.recurringRules.find(x=>x.id===tr.dataset.toggleRule);r.active=!r.active;await persist(r.active?"自動登録を再開しました":"自動登録を停止しました");if(r.active)await processRecurring();renderRecurringSettings();return;}
+  if(e.target.id==="cancel-rule"){$("#rule-editor").innerHTML="";return;}
+  if(e.target.id==="export-data")return exportData();
+}
+
+async function handleSettingsChange(e) {
+  if(e.target.id==="receipt-axis-setting"){
+    state.settings.receiptAxisId=e.target.value;state.axes.forEach(a=>a.expenseRole=a.id===e.target.value);await persist("レシートの分類軸を変更しました");renderEntry();return;
+  }
+  if(e.target.dataset.axisName){const a=axisById(e.target.dataset.axisName);const value=e.target.value.trim();if(value){a.name=value;await persist("分類軸名を変更しました");renderCategorySettings();renderEntry();}return;}
+  if(e.target.id==="import-data")return importData(e.target.files[0]);
+}
+
+function registerServiceWorker() {
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js").catch(() => {});
+}
+
+async function init() {
+  $("#today-label").textContent = new Intl.DateTimeFormat("ja-JP",{month:"long",day:"numeric",weekday:"short"}).format(new Date());
+  ["#expense-date","#income-date","#receipt-date"].forEach(id=>$(id).value=now);
+  $("#summary-start").value=`${now.slice(0,7)}-01`;$("#summary-end").value=now;
+  await processRecurring(); renderEntry(); bindEvents(); setScreen("entry"); registerServiceWorker();
+}
+
+init().catch(error => { console.error(error); toast("データの読み込みに失敗しました"); });
