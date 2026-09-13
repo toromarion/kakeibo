@@ -44,9 +44,46 @@ export function allocateIntegers(total, weights, tieBreakers = []) {
   const values = exact.map(Math.floor);
   let remainder = total - values.reduce((a, b) => a + b, 0);
   const order = exact.map((v, i) => ({ i, fraction: v - Math.floor(v), tie: tieBreakers[i] ?? i }))
-    .sort((a, b) => b.fraction - a.fraction || String(a.tie).localeCompare(String(b.tie), "ja"));
+    .sort((a, b) => {
+      const fractionOrder = b.fraction - a.fraction;
+      if (fractionOrder) return fractionOrder;
+      if (typeof a.tie === "number" && typeof b.tie === "number") return a.tie - b.tie;
+      return String(a.tie).localeCompare(String(b.tie), "ja");
+    });
   for (let n = 0; n < remainder; n += 1) values[order[n % order.length].i] += 1;
   return values;
+}
+
+export function allocateReceiptGross(lines, grossTotal) {
+  if (!lines.length || lines.some(line => !Number.isInteger(line.netAmount) || line.netAmount <= 0 || ![8, 10].includes(line.rate))) {
+    throw new Error("明細の税抜金額と税区分を確認してください");
+  }
+  if (!Number.isInteger(grossTotal) || grossTotal <= 0) throw new Error("税込の合計金額を入力してください");
+
+  const netTotal = lines.reduce((sum, line) => sum + line.netAmount, 0);
+  if (grossTotal < netTotal) throw new Error("税込の合計金額は税抜金額の合計以上にしてください");
+
+  const taxTotal = grossTotal - netTotal;
+  const result = lines.map(line => ({ ...line, taxAmount: 0, grossAmount: line.netAmount }));
+  if (taxTotal === 0) return result;
+
+  const rates = [8, 10].filter(rate => lines.some(line => line.rate === rate));
+  const taxByRate = allocateIntegers(
+    taxTotal,
+    rates.map(rate => lines.filter(line => line.rate === rate).reduce((sum, line) => sum + line.netAmount * rate, 0)),
+    rates
+  );
+
+  rates.forEach((rate, rateIndex) => {
+    const indices = lines.map((line, index) => line.rate === rate ? index : -1).filter(index => index >= 0);
+    const allocated = allocateIntegers(taxByRate[rateIndex], indices.map(index => lines[index].netAmount), indices);
+    indices.forEach((lineIndex, index) => {
+      result[lineIndex].taxAmount = allocated[index];
+      result[lineIndex].grossAmount = result[lineIndex].netAmount + allocated[index];
+    });
+  });
+
+  return result;
 }
 
 export function allocateReceiptTax(lines, taxByRate) {

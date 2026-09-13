@@ -1,5 +1,5 @@
 import { loadState, saveState, uid, defaultState } from "./db.js";
-import { todayISO, parseISO, isoDate, addDays, formatYen, parseMoney, allocateReceiptTax, monthlyAllocation, dailyAllocation, periodBounds, expenseAmountInPeriod } from "./finance.js";
+import { todayISO, parseISO, isoDate, addDays, formatYen, parseMoney, allocateReceiptGross, monthlyAllocation, dailyAllocation, periodBounds, expenseAmountInPeriod } from "./finance.js";
 import { createZip, readZip, toCSV, parseCSV, downloadBlob } from "./csvzip.js";
 
 let state = await loadState();
@@ -120,7 +120,7 @@ function renderEntry() {
 }
 
 function addReceiptLine(seed = {}) {
-  ui.receiptLines.push({ id: uid("line"), amount: seed.amount || "", rate: seed.rate || 10, categoryId: seed.categoryId || "" });
+  ui.receiptLines.push({ id: uid("line"), amount: seed.amount || "", rate: seed.rate ?? 8, categoryId: seed.categoryId || "" });
   renderReceipt();
 }
 
@@ -142,11 +142,14 @@ function renderReceipt() {
   $("#receipt-lines").innerHTML = ui.receiptLines.map((line, index) => `
     <div class="receipt-line" data-line-id="${line.id}">
       <label>${escapeHTML(axis.name)}<select data-field="category">${categoryOptions(axis.id, line.categoryId)}</select></label>
-      <label>金額<input data-field="amount" type="text" inputmode="numeric" value="${escapeHTML(line.amount)}" placeholder="0"></label>
-      <label>税率<select data-field="rate"><option value="8" ${line.rate === 8 ? "selected" : ""}>8％</option><option value="10" ${line.rate === 10 ? "selected" : ""}>10％</option></select></label>
+      <label>${ui.receiptPriceMode === "gross" ? "税込金額" : "税抜金額"}<input data-field="amount" type="text" inputmode="numeric" value="${escapeHTML(line.amount)}" placeholder="0"></label>
+      <label>税区分<select data-field="rate"><option value="8" ${line.rate === 8 ? "selected" : ""}>8％</option><option value="10" ${line.rate === 10 ? "selected" : ""}>10％</option></select></label>
       <button class="remove-line" type="button" data-remove-line="${line.id}" aria-label="${index + 1}行目を削除">×</button>
+      <div class="receipt-line-gross" data-gross-for="${line.id}">税込金額を計算します</div>
     </div>`).join("");
   $("#receipt-tax-panel").classList.toggle("hidden", ui.receiptPriceMode === "gross");
+  $("#receipt-total").disabled = ui.receiptPriceMode === "gross";
+  $("#receipt-total").required = ui.receiptPriceMode !== "gross";
   $$("#receipt-price-mode button").forEach(b => b.classList.toggle("active", b.dataset.priceMode === ui.receiptPriceMode));
   updateReceiptCheck();
 }
@@ -156,25 +159,37 @@ function receiptCalculation() {
   const lines = ui.receiptLines.map(line => ({ ...line, netAmount: parseMoney(line.amount) }));
   if (!lines.length || lines.some(line => !Number.isInteger(line.netAmount) || line.netAmount <= 0)) throw new Error("各明細の金額を入力してください");
   if (ui.receiptPriceMode === "gross") return { lines: lines.map(line => ({ ...line, grossAmount: line.netAmount, taxAmount: null })), calculated: lines.reduce((s, l) => s + l.netAmount, 0), actual: lines.reduce((s, l) => s + l.netAmount, 0) };
-  const tax8 = parseMoney($("#receipt-tax-8").value);
-  const tax10 = parseMoney($("#receipt-tax-10").value);
   const actual = parseMoney($("#receipt-total").value);
-  if (![tax8, tax10, actual].every(Number.isInteger)) throw new Error("税額と支払総額を入力してください");
-  const allocated = allocateReceiptTax(lines, { 8: tax8, 10: tax10 });
+  if (!Number.isInteger(actual)) throw new Error("税込の合計金額を入力してください");
+  const allocated = allocateReceiptGross(lines, actual);
   const calculated = allocated.reduce((s, l) => s + l.grossAmount, 0);
   return { lines: allocated, calculated, actual };
 }
 
 function updateReceiptCheck() {
   const box = $("#receipt-check");
-  if (!box || ui.receiptPriceMode === "gross") return;
+  if (!box) return;
+  if (ui.receiptPriceMode === "gross") {
+    syncReceiptLinesFromDOM();
+    ui.receiptLines.forEach(line => {
+      const preview = document.querySelector(`[data-gross-for="${line.id}"]`);
+      const amount = parseMoney(line.amount);
+      if (preview) preview.innerHTML = Number.isInteger(amount) && amount > 0 ? `登録する税込金額 <strong>${yen(amount)}</strong>` : "税込金額を入力してください";
+    });
+    return;
+  }
   try {
-    const { calculated, actual } = receiptCalculation();
-    const diff = actual - calculated;
-    box.classList.toggle("error", diff !== 0);
-    box.innerHTML = diff === 0 ? `計算結果 <strong>${yen(calculated)}</strong>　支払総額と一致しています。` : `計算結果 <strong>${yen(calculated)}</strong>　差額 <strong>${yen(Math.abs(diff))}</strong>（${diff > 0 ? "支払総額が多い" : "支払総額が少ない"}）`;
+    const { lines, calculated } = receiptCalculation();
+    lines.forEach(line => {
+      const preview = document.querySelector(`[data-gross-for="${line.id}"]`);
+      if (preview) preview.innerHTML = `税込 <strong>${yen(line.grossAmount)}</strong>（税 ${yen(line.taxAmount)}）`;
+    });
+    box.classList.remove("error");
+    box.innerHTML = `<div class="calculation-total"><span>税込明細の合計</span><strong>${yen(calculated)}</strong></div><p>入力した税込合計と一致しています。内容を確認して登録してください。</p>`;
   } catch (error) {
-    box.classList.remove("error"); box.textContent = "明細・税額・支払総額を入力すると確認できます。";
+    document.querySelectorAll("[data-gross-for]").forEach(preview => { preview.textContent = "税込金額を計算します"; });
+    box.classList.toggle("error", $("#receipt-total").value !== "");
+    box.textContent = error.message;
   }
 }
 
@@ -212,7 +227,7 @@ async function submitReceipt(event) {
   });
   state.expenses.push(...created);
   await persist(`${created.length}件の支出を登録しました`);
-  ui.receiptLines = []; addReceiptLine(); $("#receipt-memo").value = ""; $("#receipt-tax-8").value = "0"; $("#receipt-tax-10").value = "0"; $("#receipt-total").value = "";
+  ui.receiptLines = []; addReceiptLine(); $("#receipt-memo").value = ""; $("#receipt-total").value = "";
 }
 
 function shiftMonth(month, delta) {
@@ -510,7 +525,7 @@ const bool = value => value === "true" || value === "1";
 const validDate = value => /^\d{4}-\d{2}-\d{2}$/.test(value) && isoDate(parseISO(value)) === value;
 
 function validateImported(next) {
-  if (next.axes.length !== 5) throw new Error("分類軸は5つ必要です");
+  if (next.axes.length !== 2) throw new Error("分類軸は2つ必要です");
   const unique = list => new Set(list).size === list.length;
   if (!unique(next.axes.map(a=>a.id)) || !unique(next.categories.map(c=>c.id)) || !unique(next.expenses.map(e=>e.id))) throw new Error("識別子が重複しています");
   const axisIds = new Set(next.axes.map(a=>a.id)), categoryIds = new Set(next.categories.map(c=>c.id)), ruleIds = new Set(next.recurringRules.map(r=>r.id)), incomeCategoryIds = new Set(next.incomeCategories.map(c=>c.id)), expenseIds = new Set(next.expenses.map(e=>e.id));
@@ -521,11 +536,11 @@ function validateImported(next) {
   }
   for (const e of next.expenses) {
     if (!validDate(e.date) || !Number.isInteger(e.amount) || e.amount <= 0) throw new Error("支出データが不正です");
-    if (e.categories.length !== 5 || e.categories.some(id=>id && !categoryIds.has(id))) throw new Error("支出の分類が不正です");
+    if (e.categories.length !== 2 || e.categories.some((id,index)=>id && (!categoryIds.has(id) || next.categories.find(c=>c.id===id)?.axisId!==next.axes[index].id))) throw new Error("支出の分類が不正です");
     if ((e.allocationStart || e.allocationEnd) && (!validDate(e.allocationStart) || !validDate(e.allocationEnd) || e.allocationStart > e.allocationEnd)) throw new Error("配分期間が不正です");
   }
   for (const i of next.incomes) if (!validDate(i.date) || !Number.isInteger(i.amount) || i.amount<=0 || (i.categoryId && !incomeCategoryIds.has(i.categoryId))) throw new Error("収入データが不正です");
-  for (const r of next.recurringRules) if (!ruleIds.has(r.id) || !Number.isInteger(r.amount) || r.amount <= 0 || !["weekly","monthly","yearly"].includes(r.cadence)) throw new Error("自動登録データが不正です");
+  for (const r of next.recurringRules) if (!ruleIds.has(r.id) || !Number.isInteger(r.amount) || r.amount <= 0 || !["weekly","monthly","yearly"].includes(r.cadence) || r.categories.length !== 2 || r.categories.some((id,index)=>id && (!categoryIds.has(id) || next.categories.find(c=>c.id===id)?.axisId!==next.axes[index].id))) throw new Error("自動登録データが不正です");
   for (const l of next.recurringLogs) if (!ruleIds.has(l.ruleId) || !validDate(l.occurrenceDate) || !["generated","deleted"].includes(l.status) || (l.expenseId && !expenseIds.has(l.expenseId))) throw new Error("自動登録の履歴が不正です");
 }
 
@@ -536,16 +551,18 @@ async function importData(file) {
     const required = ["manifest.csv","axes.csv","categories.csv","expenses.csv","income_categories.csv","incomes.csv","recurring_rules.csv","recurring_logs.csv"];
     if (required.some(name => !(name in files))) throw new Error("必要なCSVが不足しています");
     const manifest = parseCSV(files["manifest.csv"])[0];
-    if (manifest?.format !== "toshikakeibo" || Number(manifest.schema_version) !== 1) throw new Error("対応していないバックアップ形式です");
-    const axesRows=parseCSV(files["axes.csv"]).sort((a,b)=>Number(a.position)-Number(b.position));
+    const importedSchema=Number(manifest?.schema_version);
+    if (manifest?.format !== "toshikakeibo" || ![1,2].includes(importedSchema)) throw new Error("対応していないバックアップ形式です");
+    const axesRows=parseCSV(files["axes.csv"]).sort((a,b)=>Number(a.position)-Number(b.position)).slice(0,2);
     const axes=axesRows.map(a=>({id:a.id,name:a.name,expenseRole:bool(a.receipt_axis)}));
-    const cats=parseCSV(files["categories.csv"]).map(c=>({id:c.id,axisId:c.axis_id,parentId:c.parent_id||null,level:Number(c.level),name:c.name,active:bool(c.active)}));
+    const importedAxisIds=new Set(axes.map(axis=>axis.id));
+    const cats=parseCSV(files["categories.csv"]).map(c=>({id:c.id,axisId:c.axis_id,parentId:c.parent_id||null,level:Number(c.level),name:c.name,active:bool(c.active)})).filter(c=>importedAxisIds.has(c.axisId));
     const expenses=parseCSV(files["expenses.csv"]).map(e=>({id:e.id,date:e.date,amount:Number(e.amount),memo:e.memo,categories:axes.map((a,i)=>e[`axis${i+1}_id`]||null),allocationStart:e.allocation_start||null,allocationEnd:e.allocation_end||null,sourceRuleId:e.source_rule_id||null,sourceOccurrence:e.source_occurrence||null,createdAt:e.created_at||""}));
     const incomeCategories=parseCSV(files["income_categories.csv"]).map(c=>({id:c.id,name:c.name,active:bool(c.active)}));
     const incomes=parseCSV(files["incomes.csv"]).map(i=>({id:i.id,date:i.date,amount:Number(i.amount),categoryId:i.category_id||null,memo:i.memo,createdAt:i.created_at||""}));
     const recurringRules=parseCSV(files["recurring_rules.csv"]).map(r=>({id:r.id,name:r.name,amount:Number(r.amount),cadence:r.cadence,interval:Number(r.interval),dayOfMonth:Number(r.day_of_month),monthOfYear:Number(r.month_of_year),startDate:r.start_date,endDate:r.end_date||null,memo:r.memo,active:bool(r.active),categories:axes.map((a,i)=>r[`axis${i+1}_id`]||null)}));
     const recurringLogs=parseCSV(files["recurring_logs.csv"]).map(l=>({ruleId:l.rule_id,occurrenceDate:l.occurrence_date,expenseId:l.expense_id||null,status:l.status}));
-    const next={schemaVersion:1,axes,categories:cats,incomeCategories,expenses,incomes,recurringRules,recurringLogs,settings:{receiptAxisId:axes.find(a=>a.expenseRole)?.id||axes[0].id}};
+    const next={schemaVersion:2,axes,categories:cats,incomeCategories,expenses,incomes,recurringRules,recurringLogs,settings:{receiptAxisId:axes.find(a=>a.expenseRole)?.id||axes[0].id}};
     validateImported(next);
     if (!confirm(`支出${expenses.length}件、収入${incomes.length}件を復元し、現在の全データを置き換えます。よろしいですか？`)) return;
     await saveState(next); state=next; await processRecurring(); renderEntry(); renderSettings(); toast("データを復元しました");
@@ -562,7 +579,7 @@ function bindEvents() {
   $$("#entry-mode button").forEach(b => b.addEventListener("click", () => setEntryMode(b.dataset.mode)));
   $("#expense-form").addEventListener("submit", submitExpense); $("#income-form").addEventListener("submit", submitIncome); $("#receipt-form").addEventListener("submit", submitReceipt);
   $("#add-receipt-line").addEventListener("click", () => { syncReceiptLinesFromDOM(); addReceiptLine(); });
-  $("#receipt-lines").addEventListener("click", e => { const id=e.target.dataset.removeLine; if(!id)return; syncReceiptLinesFromDOM(); ui.receiptLines=ui.receiptLines.filter(l=>l.id!==id); if(!ui.receiptLines.length)ui.receiptLines.push({id:uid("line"),amount:"",rate:10,categoryId:""}); renderReceipt(); });
+  $("#receipt-lines").addEventListener("click", e => { const id=e.target.dataset.removeLine; if(!id)return; syncReceiptLinesFromDOM(); ui.receiptLines=ui.receiptLines.filter(l=>l.id!==id); if(!ui.receiptLines.length)ui.receiptLines.push({id:uid("line"),amount:"",rate:8,categoryId:""}); renderReceipt(); });
   $("#receipt-lines").addEventListener("input", updateReceiptCheck); $("#receipt-tax-panel").addEventListener("input", updateReceiptCheck);
   $$("#receipt-price-mode button").forEach(b=>b.addEventListener("click",()=>{syncReceiptLinesFromDOM();ui.receiptPriceMode=b.dataset.priceMode;renderReceipt();}));
   document.addEventListener("blur", e => { if (e.target.matches('input[inputmode="numeric"]')) formatMoneyInput(e.target); }, true);

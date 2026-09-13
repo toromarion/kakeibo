@@ -1,27 +1,56 @@
 const DB_NAME = "toshikakeibo";
 const STORE = "state";
 const KEY = "current";
+const SCHEMA_VERSION = 2;
+const ACTIVE_AXIS_COUNT = 2;
 
 export function uid(prefix = "id") {
   return `${prefix}_${Date.now().toString(36)}_${crypto.getRandomValues(new Uint32Array(1))[0].toString(36)}`;
 }
 
 export function defaultState() {
-  const axes = ["費目", "場所", "用途", "支払方法", "対象者"].map((name, index) => ({ id: `axis_${index + 1}`, name, expenseRole: index === 0 }));
+  const axes = ["費目", "場所"].map((name, index) => ({ id: `axis_${index + 1}`, name, expenseRole: index === 0 }));
   const categories = [
     ["axis_1", "食費"], ["axis_1", "日用品"], ["axis_1", "交通費"], ["axis_1", "住居費"], ["axis_1", "医療・健康"], ["axis_1", "趣味"], ["axis_1", "その他"],
-    ["axis_2", "店舗"], ["axis_2", "オンライン"],
-    ["axis_3", "生活"], ["axis_3", "仕事"],
-    ["axis_4", "現金"], ["axis_4", "クレジットカード"], ["axis_4", "電子マネー"],
-    ["axis_5", "自分"]
+    ["axis_2", "店舗"], ["axis_2", "オンライン"]
   ].map(([axisId, name], index) => ({ id: `cat_${index + 1}`, axisId, parentId: null, level: 1, name, active: true }));
   return {
-    schemaVersion: 1,
+    schemaVersion: SCHEMA_VERSION,
     axes,
     categories,
     incomeCategories: ["給与", "賞与", "その他"].map((name, i) => ({ id: `income_cat_${i + 1}`, name, active: true })),
     expenses: [], incomes: [], recurringRules: [], recurringLogs: [],
     settings: { receiptAxisId: "axis_1" }
+  };
+}
+
+export function migrateState(value) {
+  const source = structuredClone(value || defaultState());
+  const fallback = defaultState();
+  const sourceAxes = Array.isArray(source.axes) ? source.axes : [];
+  const axes = sourceAxes.slice(0, ACTIVE_AXIS_COUNT);
+  for (const axis of fallback.axes) {
+    if (axes.length >= ACTIVE_AXIS_COUNT) break;
+    if (!axes.some(item => item.id === axis.id)) axes.push(axis);
+  }
+
+  const axisIds = new Set(axes.map(axis => axis.id));
+  const categories = (Array.isArray(source.categories) ? source.categories : []).filter(category => axisIds.has(category.axisId));
+  const normalizeSelections = selections => axes.map((_, index) => Array.isArray(selections) ? selections[index] ?? null : null);
+  const requestedReceiptAxis = source.settings?.receiptAxisId;
+  const receiptAxisId = axisIds.has(requestedReceiptAxis) ? requestedReceiptAxis : axes.find(axis => axis.expenseRole)?.id || axes[0].id;
+
+  return {
+    ...source,
+    schemaVersion: SCHEMA_VERSION,
+    axes: axes.map(axis => ({ ...axis, expenseRole: axis.id === receiptAxisId })),
+    categories,
+    expenses: (Array.isArray(source.expenses) ? source.expenses : []).map(expense => ({ ...expense, categories: normalizeSelections(expense.categories) })),
+    recurringRules: (Array.isArray(source.recurringRules) ? source.recurringRules : []).map(rule => ({ ...rule, categories: normalizeSelections(rule.categories) })),
+    incomeCategories: Array.isArray(source.incomeCategories) ? source.incomeCategories : fallback.incomeCategories,
+    incomes: Array.isArray(source.incomes) ? source.incomes : [],
+    recurringLogs: Array.isArray(source.recurringLogs) ? source.recurringLogs : [],
+    settings: { ...(source.settings || {}), receiptAxisId }
   };
 }
 
@@ -42,8 +71,18 @@ export async function loadState() {
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   });
+  const migrated = migrateState(value || defaultState());
+  if (value && JSON.stringify(value) !== JSON.stringify(migrated)) {
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE, "readwrite");
+      tx.objectStore(STORE).put(structuredClone(migrated), KEY);
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
+  }
   db.close();
-  return value || defaultState();
+  return migrated;
 }
 
 export async function saveState(state) {

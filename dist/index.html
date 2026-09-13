@@ -79,12 +79,9 @@
           </div>
 
           <div class="panel form-stack" id="receipt-tax-panel">
-            <h2>レシート記載の税額</h2>
-            <div class="two-col">
-              <label>8％の税額<input id="receipt-tax-8" type="text" inputmode="numeric" value="0"></label>
-              <label>10％の税額<input id="receipt-tax-10" type="text" inputmode="numeric" value="0"></label>
-            </div>
-            <label>実際の支払総額<input id="receipt-total" type="text" inputmode="numeric" placeholder="0" required></label>
+            <h2>レシートの税込合計</h2>
+            <p class="hint">税抜明細と税区分から、合計が一致するように税込金額を按分します。</p>
+            <label>税込の合計金額<input id="receipt-total" type="text" inputmode="numeric" placeholder="0" required></label>
             <div id="receipt-check" class="calculation-check"></div>
           </div>
           <button class="primary large sticky-submit" type="submit">明細をまとめて登録</button>

@@ -68,8 +68,13 @@ summary { cursor: pointer; color: var(--navy); font-weight: 750; }
 .receipt-line:last-child { border-bottom: 0; }
 .receipt-line label { font-size: .75rem; }
 .receipt-line .remove-line { min-width: 34px; height: 44px; border: 0; background: transparent; color: var(--danger); font-size: 1.2rem; }
+.receipt-line-gross { grid-column: 1 / -1; color: var(--navy-2); font-size: .82rem; text-align: right; }
+.receipt-line-gross strong { font-size: .95rem; }
 .calculation-check { padding: 10px 12px; background: #eef3f5; border-left: 3px solid var(--navy-2); font-size: .86rem; }
 .calculation-check.error { background: #faeaea; border-color: var(--danger); color: #842d2d; }
+.calculation-check p { margin: 5px 0 0; }
+.calculation-total { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.calculation-total strong { font-size: 1.1rem; }
 .sticky-submit { position: sticky; bottom: calc(75px + var(--safe-bottom)); box-shadow: 0 5px 22px rgba(18,50,74,.25); }
 .calendar-card { padding: 0 8px 10px; }
 .calendar-total { display: flex; align-items: baseline; justify-content: space-between; padding: 15px 8px 10px; border-bottom: 1px solid var(--line); }
