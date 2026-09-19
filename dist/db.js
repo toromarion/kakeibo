@@ -1,7 +1,7 @@
 const DB_NAME = "toshikakeibo";
 const STORE = "state";
 const KEY = "current";
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 const ACTIVE_AXIS_COUNT = 2;
 
 export function uid(prefix = "id") {
@@ -13,7 +13,7 @@ export function defaultState() {
   const categories = [
     ["axis_1", "食費"], ["axis_1", "日用品"], ["axis_1", "交通費"], ["axis_1", "住居費"], ["axis_1", "医療・健康"], ["axis_1", "趣味"], ["axis_1", "その他"],
     ["axis_2", "店舗"], ["axis_2", "オンライン"]
-  ].map(([axisId, name], index) => ({ id: `cat_${index + 1}`, axisId, parentId: null, level: 1, name, active: true }));
+  ].map(([axisId, name], index) => ({ id: `cat_${index + 1}`, axisId, parentId: null, level: 1, name, active: true, sortOrder: index, taxRate: null }));
   return {
     schemaVersion: SCHEMA_VERSION,
     axes,
@@ -35,7 +35,13 @@ export function migrateState(value) {
   }
 
   const axisIds = new Set(axes.map(axis => axis.id));
-  const categories = (Array.isArray(source.categories) ? source.categories : []).filter(category => axisIds.has(category.axisId));
+  const siblingPositions = new Map();
+  const categories = (Array.isArray(source.categories) ? source.categories : []).filter(category => axisIds.has(category.axisId)).map(category => {
+    const key = `${category.axisId}:${category.parentId || "root"}`;
+    const position = siblingPositions.get(key) || 0;
+    siblingPositions.set(key, position + 1);
+    return { ...category, sortOrder: Number.isInteger(category.sortOrder) ? category.sortOrder : position, taxRate: [8, 10].includes(category.taxRate) ? category.taxRate : null };
+  });
   const normalizeSelections = selections => axes.map((_, index) => Array.isArray(selections) ? selections[index] ?? null : null);
   const requestedReceiptAxis = source.settings?.receiptAxisId;
   const receiptAxisId = axisIds.has(requestedReceiptAxis) ? requestedReceiptAxis : axes.find(axis => axis.expenseRole)?.id || axes[0].id;

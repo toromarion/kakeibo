@@ -45,9 +45,11 @@ const migrated = migrateState({
   recurringRules: [{ id: 'r1', categories: ['c1','c2','c3','c4','c5'] }],
   incomeCategories: [], incomes: [], recurringLogs: [], settings: { receiptAxisId: 'a4' }
 });
-assert.equal(migrated.schemaVersion, 2);
+assert.equal(migrated.schemaVersion, 3);
 assert.deepEqual(migrated.axes.map(axis => axis.id), ['a1','a2']);
 assert.deepEqual(migrated.categories.map(category => category.id), ['c1','c2']);
+assert.deepEqual(migrated.categories.map(category => category.sortOrder), [0,0]);
+assert.ok(migrated.categories.every(category => category.taxRate === null));
 assert.deepEqual(migrated.expenses[0].categories, ['c1','c2']);
 assert.deepEqual(migrated.recurringRules[0].categories, ['c1','c2']);
 assert.equal(migrated.settings.receiptAxisId, 'a1');

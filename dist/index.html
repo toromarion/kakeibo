@@ -15,16 +15,8 @@
 </head>
 <body>
   <div id="app-shell">
-    <header class="app-header">
-      <div>
-        <p class="eyebrow" id="today-label"></p>
-        <h1 id="screen-title">支出を入力</h1>
-      </div>
-      <button class="icon-button" id="quick-settings" aria-label="設定を開く" title="設定">⚙</button>
-    </header>
-
     <main>
-      <section id="screen-entry" class="screen active" aria-labelledby="screen-title">
+      <section id="screen-entry" class="screen active" aria-label="入力">
         <div class="segment" id="entry-mode" role="tablist" aria-label="入力の種類">
           <button class="active" data-mode="expense">支出</button>
           <button data-mode="receipt">レシート</button>
@@ -33,8 +25,7 @@
 
         <form id="expense-form" class="panel form-stack" autocomplete="off">
           <div class="amount-field">
-            <label for="expense-amount">金額</label>
-            <div><span>¥</span><input id="expense-amount" name="amount" type="text" inputmode="numeric" placeholder="0" required></div>
+              <div><span>¥</span><input id="expense-amount" name="amount" type="text" inputmode="numeric" placeholder="0" aria-label="金額" required></div>
           </div>
           <label>支払日<input id="expense-date" name="date" type="date" required></label>
           <div id="expense-categories" class="category-fields"></div>
@@ -52,8 +43,7 @@
 
         <form id="income-form" class="panel form-stack hidden" autocomplete="off">
           <div class="amount-field">
-            <label for="income-amount">金額</label>
-            <div><span>¥</span><input id="income-amount" type="text" inputmode="numeric" placeholder="0" required></div>
+            <div><span>¥</span><input id="income-amount" type="text" inputmode="numeric" placeholder="0" aria-label="金額" required></div>
           </div>
           <label>日付<input id="income-date" type="date" required></label>
           <label>分類<select id="income-category"></select></label>
@@ -71,10 +61,7 @@
 
           <div class="panel form-stack">
             <div class="form-heading"><h2>明細</h2><button type="button" class="text-button" id="add-receipt-line">＋ 追加</button></div>
-            <div class="segment small" id="receipt-price-mode">
-              <button type="button" class="active" data-price-mode="net">税抜金額</button>
-              <button type="button" data-price-mode="gross">税込金額</button>
-            </div>
+            <p class="hint">明細はすべて税抜金額で入力します。</p>
             <div id="receipt-lines"></div>
           </div>
 
@@ -99,6 +86,7 @@
           <div class="weekday-row"><span>日</span><span>月</span><span>火</span><span>水</span><span>木</span><span>金</span><span>土</span></div>
           <div id="calendar-grid" class="calendar-grid"></div>
         </div>
+        <div class="segment small" id="calendar-display-mode" aria-label="明細の表示方法"><button class="active" data-calendar-view="grouped">まとめて表示</button><button data-calendar-view="individual">１件ずつ表示</button></div>
         <div class="panel" id="day-details">
           <div class="empty-state">日付をタップすると、その日の支出が表示されます。</div>
         </div>
@@ -135,6 +123,7 @@
           <span id="summary-basis-label">支払額の合計</span>
           <strong id="summary-total">¥0</strong>
         </div>
+        <div class="segment small" id="summary-chart-mode" aria-label="グラフの種類"><button class="active" data-chart="pie">円グラフ</button><button data-chart="bar">棒グラフ</button></div>
         <div id="summary-chart" class="panel chart-list"></div>
       </section>
 
@@ -177,6 +166,8 @@
       <div class="dialog-actions"><button type="button" class="danger" id="delete-record">削除</button><button type="submit" class="primary" value="save">保存</button></div>
     </form>
   </dialog>
+
+  <dialog id="date-dialog" aria-label="日付を選択"><div class="date-picker"><div class="date-picker-head"><button type="button" data-date-shift="-1" aria-label="前月">‹</button><strong id="date-picker-month"></strong><button type="button" data-date-shift="1" aria-label="翌月">›</button></div><div class="date-picker-weekdays"><span>日</span><span>月</span><span>火</span><span>水</span><span>木</span><span>金</span><span>土</span></div><div id="date-picker-days" class="date-picker-days"></div><div class="date-picker-actions"><button type="button" data-date-today>今日</button><button type="button" data-date-clear>日付を消す</button><button type="button" data-date-close>閉じる</button></div></div></dialog>
 
   <div id="toast" role="status" aria-live="polite"></div>
   <script type="module" src="./app.js"></script>
