@@ -7,7 +7,7 @@
   --orange: #e36d35;
   --orange-pale: #fff0e8;
   --paper: #ffffff;
-  --canvas: #f3f6f7;
+  --canvas: #ffffff;
   --line: #dce3e6;
   --danger: #a33b3b;
   --safe-bottom: env(safe-area-inset-bottom, 0px);
@@ -53,7 +53,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--navy-2); box-sha
 .category-step { margin: 3px 0 7px; color: var(--muted); font-size: .78rem; }
 .category-results { display: grid; max-height: 200px; overflow: auto; }
 .category-results button, .category-add { width: 100%; min-height: 42px; padding: 8px; border: 0; border-bottom: 1px solid var(--line); background: #fff; text-align: left; }
-.category-results button:first-child { color: var(--muted); }
+.category-results [data-picker-none] { color: var(--muted); }
 .category-results button small { display: block; margin-top: 2px; color: var(--muted); font-size: .75rem; }
 .category-add { color: var(--navy-2); font-weight: 700; }
 .segment { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; background: #e4eaed; padding: 3px; border-radius: 10px; margin-bottom: 12px; }
@@ -202,3 +202,54 @@ dialog::backdrop { background: rgba(14,28,38,.55); }
   .chart-row { grid-template-columns: 85px 1fr auto; gap: 7px; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* Open, line-based layout shared by entry, reports, records and settings. */
+.panel, .calendar-card { border: 0; box-shadow: none; padding: 16px 0; margin-bottom: 20px; }
+input, select, textarea { border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; }
+input:focus, select:focus, textarea:focus { box-shadow: none; border-bottom-color: var(--navy-2); }
+label { font-weight: 500; }
+.date-trigger { border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; }
+details { border: 0; border-bottom: 1px solid var(--line); border-radius: 0; padding: 16px 0; }
+.category-fields { grid-template-columns: minmax(0, 1fr); gap: 0; }
+.category-picker { display: grid; grid-template-columns: auto minmax(0, 1fr) 36px; align-items: center; gap: 12px; min-height: 54px; border-bottom: 1px solid #cbd5db; }
+.category-picker-heading { font-weight: 500; }
+.category-choice { min-width: 0; border: 0; border-radius: 0; padding: 12px 0; background: transparent; }
+.category-clear { width: 36px; height: 44px; }
+.category-picker-panel { text-align: left; }
+.entry-row { display: grid; grid-template-columns: auto minmax(0,1fr); align-items: center; gap: 20px; min-height: 54px; border-bottom: 1px solid #cbd5db; }
+.entry-row .date-trigger, .entry-row select { border: 0; text-align: right; padding-right: 0; }
+.entry-row select { text-align-last: right; }
+#expense-form, #income-form { gap: 0; padding-top: 12px; }
+#expense-form .amount-field, #income-form .amount-field { margin: 10px 0 28px; }
+.amount-field input { min-height: 66px; font-weight: 500; }
+.memo-field { padding-top: 14px; gap: 0; }
+.memo-field textarea { padding: 10px 0; min-height: 100px; }
+#expense-form > .primary, #income-form > .primary { margin-top: 24px; }
+#receipt-form .panel + .panel { border-top: 1px solid var(--line); padding-top: 24px; }
+#receipt-form .form-stack { gap: 12px; }
+.receipt-line { padding: 16px 0; }
+.receipt-line .category-picker { border-bottom: 0; }
+.receipt-line input { text-align: right; }
+.calculation-check { background: transparent; border-left: 0; border-top: 1px solid var(--line); padding: 14px 0; }
+.calculation-check.error { background: transparent; border-top-color: var(--danger); }
+.calendar-card { padding-top: 0; }
+.summary-hero { color: var(--navy); background: transparent; padding: 24px 0; border-bottom: 1px solid var(--line); }
+.summary-hero span { color: var(--muted); opacity: 1; }
+.summary-hero strong { font-weight: 600; }
+.record-list { gap: 0; }
+.record-card { padding: 18px 0; border: 0; border-bottom: 1px solid var(--line); box-shadow: none; }
+.settings-menu { padding: 0; }
+.settings-menu button { padding: 17px 0; }
+.axis-card { border-top: 1px solid var(--line); }
+.axis-card > label { margin-bottom: 16px; }
+.axis-card > .secondary { margin-top: 12px; }
+.rule-card { border-bottom: 1px solid var(--line); padding-bottom: 24px; }
+.dialog-card { padding: 24px 20px; }
+.dialog-card h2 { font-size: 1.1rem; }
+.dialog-card .category-fields { margin: 4px 0; }
+.bottom-nav { backdrop-filter: none; }
+@media (max-width: 480px) {
+  main { padding-left: 12px; padding-right: 12px; }
+  #expense-form, #income-form { margin-left: -4px; margin-right: -4px; }
+  .category-picker { gap: 8px; }
+}

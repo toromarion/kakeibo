@@ -27,9 +27,9 @@
           <div class="amount-field">
               <div><span>¥</span><input id="expense-amount" name="amount" type="text" inputmode="numeric" placeholder="0" aria-label="金額" required></div>
           </div>
-          <label>支払日<input id="expense-date" name="date" type="date" required></label>
+          <label class="entry-row">支払日<input id="expense-date" name="date" type="date" required></label>
           <div id="expense-categories" class="category-fields"></div>
-          <label>メモ<textarea id="expense-memo" name="memo" rows="2" placeholder="任意"></textarea></label>
+          <label class="memo-field">メモ<textarea id="expense-memo" name="memo" rows="3"></textarea></label>
           <details class="allocation-box">
             <summary>対象期間に配分する</summary>
             <div class="two-col">
@@ -45,18 +45,18 @@
           <div class="amount-field">
             <div><span>¥</span><input id="income-amount" type="text" inputmode="numeric" placeholder="0" aria-label="金額" required></div>
           </div>
-          <label>日付<input id="income-date" type="date" required></label>
-          <label>分類<select id="income-category"></select></label>
-          <label>メモ<textarea id="income-memo" rows="2" placeholder="任意"></textarea></label>
+          <label class="entry-row">日付<input id="income-date" type="date" required></label>
+          <label class="entry-row">分類<select id="income-category"></select></label>
+          <label class="memo-field">メモ<textarea id="income-memo" rows="3"></textarea></label>
           <button class="primary large" type="submit">収入を登録</button>
         </form>
 
         <form id="receipt-form" class="hidden" autocomplete="off">
           <div class="panel form-stack">
             <div class="form-heading"><h2>レシート共通項目</h2><span class="badge">登録後は個別の支出</span></div>
-            <label>支払日<input id="receipt-date" type="date" required></label>
+            <label class="entry-row">支払日<input id="receipt-date" type="date" required></label>
             <div id="receipt-common-categories" class="category-fields"></div>
-            <label>メモ<textarea id="receipt-memo" rows="2" placeholder="各支出に共通で付けるメモ"></textarea></label>
+            <label class="memo-field">メモ<textarea id="receipt-memo" rows="2"></textarea></label>
           </div>
 
           <div class="panel form-stack">
