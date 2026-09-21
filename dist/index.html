@@ -167,6 +167,16 @@
     </form>
   </dialog>
 
+  <dialog id="category-dialog">
+    <form class="dialog-card form-stack" id="category-dialog-form">
+      <h2>分類を編集</h2>
+      <label>分類名<input id="category-edit-name" required></label>
+      <label id="category-edit-reading-field">読み仮名（ひらがな）<input id="category-edit-reading" inputmode="text" placeholder="任意"></label>
+      <label>既定税率<select id="category-edit-tax"><option value="">未設定（親の設定、なければ8％）</option><option value="8">8％</option><option value="10">10％</option></select></label>
+      <div class="dialog-actions"><button type="button" class="secondary" id="cancel-category-edit">キャンセル</button><button type="submit" class="primary">保存</button></div>
+    </form>
+  </dialog>
+
   <dialog id="date-dialog" aria-label="日付を選択"><div class="date-picker"><div class="date-picker-head"><button type="button" data-date-shift="-1" aria-label="前月">‹</button><strong id="date-picker-month"></strong><button type="button" data-date-shift="1" aria-label="翌月">›</button></div><div class="date-picker-weekdays"><span>日</span><span>月</span><span>火</span><span>水</span><span>木</span><span>金</span><span>土</span></div><div id="date-picker-days" class="date-picker-days"></div><div class="date-picker-actions"><button type="button" data-date-today>今日</button><button type="button" data-date-clear>日付を消す</button><button type="button" data-date-close>閉じる</button></div></div></dialog>
 
   <div id="toast" role="status" aria-live="polite"></div>

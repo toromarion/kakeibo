@@ -147,6 +147,19 @@ summary { cursor: pointer; color: var(--navy); font-weight: 750; }
 .tree-spacer { border: 0; }
 .drag-handle { flex: none !important; width: 27px; min-width: 27px; text-align: center; color: var(--muted); touch-action: none; cursor: grab; }
 .tree-row .mini-button { min-height: 32px; padding: 3px 5px; }
+.category-actions { position: relative; flex: none; }
+.category-actions-button { min-width: 48px; }
+.category-actions-menu { position: absolute; z-index: 50; top: calc(100% + 4px); right: 0; width: 118px; padding: 5px; border: 1px solid var(--line); border-radius: 8px; background: #fff; box-shadow: 0 10px 28px rgba(20,38,51,.2); }
+.category-actions-menu button { display: block; width: 100%; min-height: 40px; padding: 7px 9px; border: 0; border-radius: 5px; background: #fff; text-align: left; }
+.category-actions-menu button:active { background: #eaf1f5; }
+.category-actions-menu button:disabled { color: #aeb8bd; }
+.category-actions-menu .danger-text { color: var(--danger); }
+.tree-row.sorting-source { opacity: .28; }
+.tree-item.drop-target > .tree-row { box-shadow: inset 0 0 0 2px var(--orange); background: var(--orange-pale); }
+.drag-floating { position: fixed; z-index: 100; margin: 0; padding: 7px; border: 1px solid #bdc9cf; border-radius: 9px; background: #fff; box-shadow: 0 16px 38px rgba(20,38,51,.3); pointer-events: none; opacity: .97; will-change: transform; }
+.drag-floating .category-actions-menu { display: none !important; }
+.category-dragging { user-select: none; overflow-x: hidden; }
+.category-dragging .drag-handle { cursor: grabbing; }
 .tree-list .depth-2 { padding-left: 18px; }
 .tree-list .depth-3 { padding-left: 36px; }
 .tree-list span { flex: 1; }

@@ -635,7 +635,7 @@ function renderCategoryTree(axisId, parentId = null) {
   return `<ul class="tree-list" data-tree-parent="${parentId || ""}">${children.map(category => {
     const hasChildren = siblingCategories(axisId, category.id).length > 0;
     const expanded = ui.categoryExpanded.has(category.id);
-    return `<li class="tree-item" data-category-id="${category.id}"><div class="tree-row"><span class="drag-handle" draggable="true" data-drag-category="${category.id}" aria-label="${escapeHTML(category.name)}を並べ替え">☰</span>${category.level < 3 ? `<button type="button" class="tree-toggle" data-expand-category="${category.id}" aria-expanded="${expanded}">${expanded ? "−" : "+"}</button>` : `<span class="tree-spacer"></span>`}<span class="tree-name">${escapeHTML(category.name)}${isFeeAxis(axisId) && category.reading ? `<small class="tree-reading">${escapeHTML(category.reading)}</small>` : ""}</span><span class="tree-tax">${category.taxRate ? `${category.taxRate}％` : ""}</span>${category.level < 3 ? `<button type="button" class="mini-button" data-add-child="${category.id}">追加</button>` : ""}<button type="button" class="mini-button" data-tax-cat="${category.id}">税率</button><button type="button" class="mini-button" data-rename-cat="${category.id}">変更</button><button type="button" class="mini-button" data-delete-cat="${category.id}">削除</button></div>${hasChildren && expanded ? renderCategoryTree(axisId, category.id) : ""}</li>`;
+    return `<li class="tree-item" data-category-id="${category.id}"><div class="tree-row"><span class="drag-handle" draggable="true" data-drag-category="${category.id}" aria-label="${escapeHTML(category.name)}を並べ替え">☰</span>${category.level < 3 ? `<button type="button" class="tree-toggle" data-expand-category="${category.id}" aria-expanded="${expanded}">${expanded ? "−" : "+"}</button>` : `<span class="tree-spacer"></span>`}<span class="tree-name">${escapeHTML(category.name)}${isFeeAxis(axisId) && category.reading ? `<small class="tree-reading">${escapeHTML(category.reading)}</small>` : ""}</span><span class="tree-tax">${category.taxRate ? `${category.taxRate}％` : ""}</span><div class="category-actions"><button type="button" class="mini-button category-actions-button" data-category-actions="${category.id}" aria-expanded="false" aria-label="${escapeHTML(category.name)}の操作">操作</button><div class="category-actions-menu hidden"><button type="button" data-category-add="${category.id}" ${category.level >= 3 ? "disabled" : ""}>追加</button><button type="button" data-category-edit="${category.id}">編集</button><button type="button" class="danger-text" data-category-delete="${category.id}">削除</button></div></div></div>${hasChildren && expanded ? renderCategoryTree(axisId, category.id) : ""}</li>`;
   }).join("")}</ul>`;
 }
 
@@ -667,18 +667,32 @@ async function addCategory(axisId, parentId = null) {
   await createCategory(axisId, parentId);
 }
 
-async function renameCategory(id) {
+function closeCategoryMenus(except = null) {
+  document.querySelectorAll(".category-actions-menu").forEach(menu => { if (menu !== except) menu.classList.add("hidden"); });
+  document.querySelectorAll("[data-category-actions]").forEach(button => { if (!except || !button.parentElement.contains(except)) button.setAttribute("aria-expanded", "false"); });
+}
+
+function openCategoryEditor(id) {
   const category = categoryById(id); if (!category) return;
-  const name = prompt("分類名を変更", category.name);
-  if (!name?.trim()) return;
-  let reading = category.reading || "";
-  if (isFeeAxis(category.axisId)) {
-    const readingInput = prompt("読み仮名（ひらがな、任意）", reading);
-    if (readingInput === null) return;
-    reading = readingInput.trim();
-    if (!validReading(reading)) return toast("読み仮名はひらがなで入力してください");
-  }
-  category.name = name.trim(); category.reading = reading; await persist("分類名と読み仮名を変更しました"); renderCategorySettings(); renderEntry();
+  const dialog = $("#category-dialog"); dialog.dataset.categoryId = id;
+  $("#category-edit-name").value = category.name;
+  $("#category-edit-reading").value = category.reading || "";
+  $("#category-edit-reading-field").classList.toggle("hidden", !isFeeAxis(category.axisId));
+  $("#category-edit-tax").value = category.taxRate == null ? "" : String(category.taxRate);
+  dialog.showModal();
+}
+
+async function submitCategoryEdit(event) {
+  event.preventDefault();
+  const category = categoryById($("#category-dialog").dataset.categoryId); if (!category) return;
+  const name = $("#category-edit-name").value.trim();
+  const reading = isFeeAxis(category.axisId) ? $("#category-edit-reading").value.trim() : "";
+  if (!name) return toast("分類名を入力してください");
+  if (!validReading(reading)) return toast("読み仮名はひらがなで入力してください");
+  const tax = $("#category-edit-tax").value;
+  category.name = name; category.reading = reading; category.taxRate = tax ? Number(tax) : null;
+  await persist("分類を更新しました");
+  $("#category-dialog").close(); renderCategorySettings(); renderEntry();
 }
 
 async function deleteCategory(id) {
@@ -706,40 +720,72 @@ async function moveCategory(sourceId, targetId) {
 
 function bindCategorySorting() {
   let draggedId = null;
+  let floating = null;
+  let dropTarget = null;
   const settings = $("#screen-settings");
+  const validTarget = (sourceId, target) => {
+    const source = categoryById(sourceId), targetCategory = categoryById(target?.dataset.categoryId);
+    return source && targetCategory && source.id !== targetCategory.id && source.axisId === targetCategory.axisId && source.parentId === targetCategory.parentId;
+  };
+  const markTarget = target => {
+    dropTarget?.classList.remove("drop-target");
+    dropTarget = target;
+    dropTarget?.classList.add("drop-target");
+  };
+  const clearVisuals = () => {
+    floating?.remove(); floating = null;
+    markTarget(null);
+    settings.querySelectorAll(".sorting-source").forEach(row => row.classList.remove("sorting-source"));
+    document.body.classList.remove("category-dragging");
+  };
   settings.addEventListener("dragstart", event => {
     const handle = event.target.closest("[data-drag-category]");
     if (!handle) return;
     draggedId = handle.dataset.dragCategory;
+    handle.closest(".tree-row")?.classList.add("sorting-source");
+    document.body.classList.add("category-dragging");
     event.dataTransfer.effectAllowed = "move";
     event.dataTransfer.setData("text/plain", draggedId);
   });
   settings.addEventListener("dragover", event => {
-    const row = event.target.closest(".tree-row");
-    if (row && draggedId) event.preventDefault();
+    const target = event.target.closest(".tree-item");
+    if (draggedId && validTarget(draggedId, target)) { event.preventDefault(); markTarget(target); }
+    else markTarget(null);
   });
   settings.addEventListener("drop", event => {
     const target = event.target.closest(".tree-item");
-    if (!target || !draggedId) return;
+    if (!draggedId || !validTarget(draggedId, target)) { clearVisuals(); return; }
     event.preventDefault();
-    moveCategory(draggedId, target.dataset.categoryId); draggedId = null;
+    const sourceId = draggedId; draggedId = null; clearVisuals(); moveCategory(sourceId, target.dataset.categoryId);
   });
-  settings.addEventListener("dragend", () => { draggedId = null; });
+  settings.addEventListener("dragend", () => { draggedId = null; clearVisuals(); });
   let pointerStart = null;
   settings.addEventListener("pointerdown", event => {
     const handle = event.target.closest("[data-drag-category]");
-    if (!handle) return;
+    if (!handle || event.pointerType === "mouse") return;
+    const row = handle.closest(".tree-row"), rect = row.getBoundingClientRect();
+    floating = row.cloneNode(true); floating.classList.add("drag-floating");
+    floating.style.width = `${rect.width}px`; floating.style.left = `${rect.left}px`; floating.style.top = `${rect.top}px`;
+    document.body.appendChild(floating); row.classList.add("sorting-source"); document.body.classList.add("category-dragging");
     pointerStart = { id: handle.dataset.dragCategory, x: event.clientX, y: event.clientY, pointerId: event.pointerId };
     handle.setPointerCapture(event.pointerId);
+  });
+  settings.addEventListener("pointermove", event => {
+    if (!pointerStart || pointerStart.pointerId !== event.pointerId) return;
+    event.preventDefault();
+    floating.style.transform = `translate3d(${event.clientX - pointerStart.x}px, ${event.clientY - pointerStart.y}px, 0)`;
+    const target = document.elementFromPoint(event.clientX, event.clientY)?.closest(".tree-item");
+    markTarget(validTarget(pointerStart.id, target) ? target : null);
   });
   settings.addEventListener("pointerup", event => {
     if (!pointerStart || pointerStart.pointerId !== event.pointerId) return;
     const start = pointerStart; pointerStart = null;
-    if (Math.hypot(event.clientX - start.x, event.clientY - start.y) < 12) return;
     const target = document.elementFromPoint(event.clientX, event.clientY)?.closest(".tree-item");
-    if (target) moveCategory(start.id, target.dataset.categoryId);
+    const moved = Math.hypot(event.clientX - start.x, event.clientY - start.y) >= 8;
+    clearVisuals();
+    if (moved && validTarget(start.id, target)) moveCategory(start.id, target.dataset.categoryId);
   });
-  settings.addEventListener("pointercancel", () => { pointerStart = null; });
+  settings.addEventListener("pointercancel", () => { pointerStart = null; clearVisuals(); });
 }
 
 function renderIncomeCategorySettings() {
@@ -903,6 +949,7 @@ function bindEvents() {
   let touchX=null; $("#screen-summary").addEventListener("touchstart",e=>touchX=e.changedTouches[0].clientX,{passive:true}); $("#screen-summary").addEventListener("touchend",e=>{if(touchX===null)return;const dx=e.changedTouches[0].clientX-touchX;touchX=null;if(Math.abs(dx)>55)shiftSummary(dx<0?1:-1);},{passive:true});
   $$("#record-kind button").forEach(b=>b.addEventListener("click",()=>{ui.recordsKind=b.dataset.kind;renderRecords();})); $("#records-month").addEventListener("change",e=>{ui.recordsMonth=e.target.value;renderRecords();});
   $("#record-dialog-form").addEventListener("submit",saveDialogRecord); $("#delete-record").addEventListener("click",deleteDialogRecord);
+  $("#category-dialog-form").addEventListener("submit",submitCategoryEdit); $("#cancel-category-edit").addEventListener("click",()=>$("#category-dialog").close());
   $("#screen-settings").addEventListener("click",handleSettingsClick); $("#screen-settings").addEventListener("change",handleSettingsChange); $("#screen-settings").addEventListener("submit",e=>{if(e.target.id==="rule-form")submitRule(e);});
 }
 
@@ -913,14 +960,15 @@ function shiftSummary(delta) {
 }
 
 async function handleSettingsClick(e) {
+  const actions=e.target.closest("[data-category-actions]");if(actions){const menu=actions.nextElementSibling;const opening=menu.classList.contains("hidden");closeCategoryMenus(opening?menu:null);menu.classList.toggle("hidden",!opening);actions.setAttribute("aria-expanded",String(opening));return;}
+  if(!e.target.closest(".category-actions-menu"))closeCategoryMenus();
   const view=e.target.closest("[data-settings-view]"); if(view){ui.settingsView=view.dataset.settingsView;renderSettings();return;}
   if(e.target.closest("[data-settings-back]")){ui.settingsView=null;renderSettings();return;}
   const expand=e.target.closest("[data-expand-category]");if(expand){const id=expand.dataset.expandCategory;ui.categoryExpanded.has(id)?ui.categoryExpanded.delete(id):ui.categoryExpanded.add(id);renderCategorySettings();return;}
-  const tax=e.target.closest("[data-tax-cat]");if(tax){const c=categoryById(tax.dataset.taxCat);const answer=prompt("既定税率（8 / 10、空欄で未設定）",c.taxRate==null?"":String(c.taxRate));if(answer===null)return;const value=answer.trim();if(value!==""&&value!=="8"&&value!=="10")return toast("税率は8または10を入力してください");c.taxRate=value===""?null:Number(value);await persist("既定税率を保存しました");renderCategorySettings();return;}
   const root=e.target.closest("[data-add-root]");if(root)return addCategory(root.dataset.addRoot);
-  const child=e.target.closest("[data-add-child]");if(child){const c=categoryById(child.dataset.addChild);return addCategory(c.axisId,c.id);}
-  const rename=e.target.closest("[data-rename-cat]");if(rename)return renameCategory(rename.dataset.renameCat);
-  const del=e.target.closest("[data-delete-cat]");if(del)return deleteCategory(del.dataset.deleteCat);
+  const child=e.target.closest("[data-category-add]");if(child){const c=categoryById(child.dataset.categoryAdd);return addCategory(c.axisId,c.id);}
+  const edit=e.target.closest("[data-category-edit]");if(edit){closeCategoryMenus();return openCategoryEditor(edit.dataset.categoryEdit);}
+  const del=e.target.closest("[data-category-delete]");if(del)return deleteCategory(del.dataset.categoryDelete);
   if(e.target.id==="add-income-category"){
     const name=prompt("収入の分類名");if(name?.trim()){state.incomeCategories.push({id:uid("income_cat"),name:name.trim(),active:true});await persist("分類を追加しました");renderIncomeCategorySettings();renderEntry();}return;
   }
