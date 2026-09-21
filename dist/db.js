@@ -1,8 +1,9 @@
 const DB_NAME = "toshikakeibo";
 const STORE = "state";
 const KEY = "current";
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 const ACTIVE_AXIS_COUNT = 2;
+const DEFAULT_READINGS = { "食費": "しょくひ", "日用品": "にちようひん", "交通費": "こうつうひ", "住居費": "じゅうきょひ", "医療・健康": "いりょう けんこう", "趣味": "しゅみ", "その他": "そのた" };
 
 export function uid(prefix = "id") {
   return `${prefix}_${Date.now().toString(36)}_${crypto.getRandomValues(new Uint32Array(1))[0].toString(36)}`;
@@ -13,7 +14,7 @@ export function defaultState() {
   const categories = [
     ["axis_1", "食費"], ["axis_1", "日用品"], ["axis_1", "交通費"], ["axis_1", "住居費"], ["axis_1", "医療・健康"], ["axis_1", "趣味"], ["axis_1", "その他"],
     ["axis_2", "店舗"], ["axis_2", "オンライン"]
-  ].map(([axisId, name], index) => ({ id: `cat_${index + 1}`, axisId, parentId: null, level: 1, name, active: true, sortOrder: index, taxRate: null }));
+  ].map(([axisId, name], index) => ({ id: `cat_${index + 1}`, axisId, parentId: null, level: 1, name, reading: axisId === "axis_1" ? DEFAULT_READINGS[name] || "" : "", active: true, sortOrder: index, taxRate: null }));
   return {
     schemaVersion: SCHEMA_VERSION,
     axes,
@@ -40,7 +41,8 @@ export function migrateState(value) {
     const key = `${category.axisId}:${category.parentId || "root"}`;
     const position = siblingPositions.get(key) || 0;
     siblingPositions.set(key, position + 1);
-    return { ...category, sortOrder: Number.isInteger(category.sortOrder) ? category.sortOrder : position, taxRate: [8, 10].includes(category.taxRate) ? category.taxRate : null };
+    const reading = typeof category.reading === "string" ? category.reading : (category.axisId === axes[0]?.id ? DEFAULT_READINGS[category.name] || "" : "");
+    return { ...category, reading, sortOrder: Number.isInteger(category.sortOrder) ? category.sortOrder : position, taxRate: [8, 10].includes(category.taxRate) ? category.taxRate : null };
   });
   const normalizeSelections = selections => axes.map((_, index) => Array.isArray(selections) ? selections[index] ?? null : null);
   const requestedReceiptAxis = source.settings?.receiptAxisId;

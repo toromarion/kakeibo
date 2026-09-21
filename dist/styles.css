@@ -54,6 +54,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--navy-2); box-sha
 .category-results { display: grid; max-height: 200px; overflow: auto; }
 .category-results button, .category-add { width: 100%; min-height: 42px; padding: 8px; border: 0; border-bottom: 1px solid var(--line); background: #fff; text-align: left; }
 .category-results button:first-child { color: var(--muted); }
+.category-results button small { display: block; margin-top: 2px; color: var(--muted); font-size: .75rem; }
 .category-add { color: var(--navy-2); font-weight: 700; }
 .segment { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; background: #e4eaed; padding: 3px; border-radius: 10px; margin-bottom: 12px; }
 .segment button { min-height: 42px; padding: 7px 10px; border: 0; border-radius: 8px; background: transparent; font-weight: 700; color: #556872; }
@@ -140,6 +141,7 @@ summary { cursor: pointer; color: var(--navy); font-weight: 750; }
 .tree-list .tree-list { margin: 0 0 0 18px; padding-left: 7px; border-left: 2px solid #e6ecef; }
 .tree-row { display: flex; align-items: center; gap: 5px; min-height: 45px; }
 .tree-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; }
+.tree-reading { display: block; color: var(--muted); font-size: .72rem; font-weight: 500; }
 .tree-tax { flex: none !important; color: var(--muted); font-size: .75rem; }
 .tree-toggle, .tree-spacer { width: 27px; min-width: 27px; height: 31px; border: 1px solid var(--line); border-radius: 5px; background: #fff; font-size: 1.2rem; }
 .tree-spacer { border: 0; }
