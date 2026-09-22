@@ -52,24 +52,19 @@
         </form>
 
         <form id="receipt-form" class="hidden" autocomplete="off">
-          <div class="panel form-stack">
-            <div class="form-heading"><h2>レシート共通項目</h2><span class="badge">登録後は個別の支出</span></div>
+          <div class="panel form-stack" id="receipt-tax-panel">
+            <label class="receipt-total-field">合計 <span>¥</span><input id="receipt-total" type="text" inputmode="numeric" placeholder="0" aria-label="税込の合計金額" required></label>
+            <div id="receipt-check" class="calculation-check"></div>
+          </div>
+
+          <div class="panel form-stack receipt-common">
             <label class="entry-row">支払日<input id="receipt-date" type="date" required></label>
             <div id="receipt-common-categories" class="category-fields"></div>
-            <label class="memo-field">メモ<textarea id="receipt-memo" rows="2"></textarea></label>
           </div>
 
-          <div class="panel form-stack">
+          <div class="panel form-stack receipt-details">
             <div class="form-heading"><h2>明細</h2><button type="button" class="text-button" id="add-receipt-line">＋ 追加</button></div>
-            <p class="hint">明細はすべて税抜金額で入力します。</p>
             <div id="receipt-lines"></div>
-          </div>
-
-          <div class="panel form-stack" id="receipt-tax-panel">
-            <h2>レシートの税込合計</h2>
-            <p class="hint">税抜明細と税区分から、合計が一致するように税込金額を按分します。</p>
-            <label>税込の合計金額<input id="receipt-total" type="text" inputmode="numeric" placeholder="0" required></label>
-            <div id="receipt-check" class="calculation-check"></div>
           </div>
           <button class="primary large sticky-submit" type="submit">明細をまとめて登録</button>
         </form>

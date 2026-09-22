@@ -253,3 +253,36 @@ details { border: 0; border-bottom: 1px solid var(--line); border-radius: 0; pad
   #expense-form, #income-form { margin-left: -4px; margin-right: -4px; }
   .category-picker { gap: 8px; }
 }
+
+/* Receipt: compact, separate item cards within the open page layout. */
+#receipt-form { display: grid; gap: 0; }
+#receipt-form.hidden { display: none; }
+#receipt-tax-panel { padding: 6px 0 0; margin-bottom: 8px; }
+.receipt-total-field { display: flex; align-items: baseline; gap: 6px; padding: 8px 0 10px; border-bottom: 2px solid var(--navy); font-size: 1.05rem; font-weight: 650; white-space: nowrap; }
+.receipt-total-field span { margin-left: auto; }
+.receipt-total-field input { width: min(45%, 190px); border: 0; padding: 0; text-align: right; font-size: 2rem; font-weight: 600; }
+#receipt-check:empty { display: none; }
+#receipt-form .receipt-common { padding: 0; margin-bottom: 12px; }
+#receipt-form .receipt-details { border: 0; padding: 0; margin-bottom: 12px; }
+.receipt-details .form-heading { border: 0; padding: 4px 0 10px; }
+#receipt-lines { display: grid; gap: 8px; }
+.receipt-line { display: grid; grid-template-columns: minmax(0, 1fr) minmax(94px, .42fr); gap: 4px 10px; align-items: end; padding: 7px 10px; margin: 0; border: 1px solid var(--line); border-radius: 8px; background: #f8fafb; }
+.receipt-line:last-child { border: 1px solid var(--line); }
+.receipt-line-top { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; min-height: 20px; }
+.receipt-line-top strong { color: var(--muted); font-size: .8rem; }
+.receipt-line .remove-line { height: 26px; min-width: 30px; }
+.receipt-line .category-picker { grid-column: 1 / -1; }
+.receipt-line .category-picker-heading { min-height: 19px; }
+.receipt-line .category-choice { min-height: 34px; padding: 4px 8px; }
+.receipt-line .category-picker-panel { background: #fff; }
+.receipt-line label { min-width: 0; gap: 2px; }
+.receipt-line input, .receipt-line select { padding: 3px 0; min-height: 32px; }
+.receipt-line-memo { grid-column: 1 / -1; }
+.receipt-line-memo input { text-align: left; }
+.receipt-line-gross { grid-column: 1 / -1; min-height: 0; }
+.receipt-line-gross:empty { display: none; }
+#receipt-form .sticky-submit { margin-top: 12px; }
+.summary-filter-axis { display: grid; gap: 8px; padding: 14px 0; border-bottom: 1px solid var(--line); }
+.summary-filter-axis > strong { font-size: .9rem; }
+.summary-filter-axis label { display: grid; grid-template-columns: 58px minmax(0,1fr); align-items: center; }
+.summary-filter-axis select { min-width: 0; }

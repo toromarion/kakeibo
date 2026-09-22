@@ -247,8 +247,30 @@ function renderEntry() {
 }
 
 function addReceiptLine(seed = {}) {
-  ui.receiptLines.push({ id: uid("line"), amount: seed.amount || "", rate: seed.rate ?? suggestedReceiptRate(seed.categoryId || ""), categoryId: seed.categoryId || "", rateManual: false });
+  ui.receiptLines.push({ id: uid("line"), amount: seed.amount || "", memo: seed.memo || "", rate: seed.rate ?? suggestedReceiptRate(seed.categoryId || ""), categoryId: seed.categoryId || "", rateManual: false });
   renderReceipt();
+}
+
+function receiptLineMarkup(line, index, axis) {
+  return `<div class="receipt-line" data-line-id="${line.id}">
+    <div class="receipt-line-top"><strong>明細 ${index + 1}</strong><button class="remove-line" type="button" data-remove-line="${line.id}" aria-label="${index + 1}行目を削除">×</button></div>
+    ${categoryPickerMarkup(axis, state.axes.findIndex(a => a.id === axis.id), line.categoryId, `receipt-line-${index}`)}
+    <label>税抜金額<input data-field="amount" type="text" inputmode="numeric" value="${escapeHTML(line.amount)}" placeholder="0"></label>
+    <label>税区分<select data-field="rate"><option value="8" ${line.rate === 8 ? "selected" : ""}>8％</option><option value="10" ${line.rate === 10 ? "selected" : ""}>10％</option></select></label>
+    <label class="receipt-line-memo">メモ<input data-field="memo" value="${escapeHTML(line.memo)}" placeholder=""></label>
+    <div class="receipt-line-gross" data-gross-for="${line.id}"></div>
+  </div>`;
+}
+
+function appendEmptyReceiptLineIfNeeded(row) {
+  if (!row || row !== $("#receipt-lines .receipt-line:last-child")) return;
+  const amount = row.querySelector('[data-field="amount"]').value.trim();
+  const categoryId = row.querySelector(".category-picker").dataset.selected;
+  if (!amount && !categoryId) return;
+  syncReceiptLinesFromDOM();
+  const line = { id: uid("line"), amount: "", memo: "", rate: suggestedReceiptRate("", ui.receiptCommon), categoryId: "", rateManual: false };
+  ui.receiptLines.push(line);
+  $("#receipt-lines").insertAdjacentHTML("beforeend", receiptLineMarkup(line, ui.receiptLines.length - 1, expenseAxis()));
 }
 
 function syncReceiptLinesFromDOM() {
@@ -258,6 +280,7 @@ function syncReceiptLinesFromDOM() {
     line.amount = row.querySelector("[data-field=amount]").value;
     line.rate = Number(row.querySelector("[data-field=rate]").value);
     line.categoryId = row.querySelector(".category-picker").dataset.selected || null;
+    line.memo = row.querySelector('[data-field="memo"]').value;
   });
 }
 
@@ -266,20 +289,13 @@ function renderReceipt() {
   if (!axis) return;
   if ($("#receipt-common-categories .category-picker")) ui.receiptCommon = readCategoryFields($("#receipt-common-categories"));
   renderCategoryFields($("#receipt-common-categories"), ui.receiptCommon || [], { excludeAxisId: axis.id, prefix: "receipt-common" });
-  $("#receipt-lines").innerHTML = ui.receiptLines.map((line, index) => `
-    <div class="receipt-line" data-line-id="${line.id}">
-      ${categoryPickerMarkup(axis, state.axes.findIndex(a => a.id === axis.id), line.categoryId, `receipt-line-${index}`)}
-      <label>税抜金額<input data-field="amount" type="text" inputmode="numeric" value="${escapeHTML(line.amount)}" placeholder="0"></label>
-      <label>税区分<select data-field="rate"><option value="8" ${line.rate === 8 ? "selected" : ""}>8％</option><option value="10" ${line.rate === 10 ? "selected" : ""}>10％</option></select></label>
-      <button class="remove-line" type="button" data-remove-line="${line.id}" aria-label="${index + 1}行目を削除">×</button>
-      <div class="receipt-line-gross" data-gross-for="${line.id}">税込金額を計算します</div>
-    </div>`).join("");
+  $("#receipt-lines").innerHTML = ui.receiptLines.map((line, index) => receiptLineMarkup(line, index, axis)).join("");
   updateReceiptCheck();
 }
 
 function receiptCalculation() {
   syncReceiptLinesFromDOM();
-  const lines = ui.receiptLines.map(line => ({ ...line, netAmount: parseMoney(line.amount) }));
+  const lines = ui.receiptLines.filter(line => line.categoryId || String(line.amount).trim() || line.memo.trim()).map(line => ({ ...line, netAmount: parseMoney(line.amount) }));
   if (!lines.length || lines.some(line => !Number.isInteger(line.netAmount) || line.netAmount <= 0)) throw new Error("各明細の金額を入力してください");
   const actual = parseMoney($("#receipt-total").value);
   if (!Number.isInteger(actual)) throw new Error("税込の合計金額を入力してください");
@@ -298,11 +314,12 @@ function updateReceiptCheck() {
       if (preview) preview.innerHTML = `税込 <strong>${yen(line.grossAmount)}</strong>（税 ${yen(line.taxAmount)}）`;
     });
     box.classList.remove("error");
-    box.innerHTML = `<div class="calculation-total"><span>税込明細の合計</span><strong>${yen(calculated)}</strong></div><p>入力した税込合計と一致しています。内容を確認して登録してください。</p>`;
+    box.innerHTML = `<div class="calculation-total"><span>明細合計</span><strong>${yen(calculated)}</strong></div>`;
   } catch (error) {
-    document.querySelectorAll("[data-gross-for]").forEach(preview => { preview.textContent = "税込金額を計算します"; });
-    box.classList.toggle("error", $("#receipt-total").value !== "");
-    box.textContent = error.message;
+    document.querySelectorAll("[data-gross-for]").forEach(preview => { preview.textContent = ""; });
+    const hasInput = $("#receipt-total").value.trim() && ui.receiptLines.some(line => line.categoryId || String(line.amount).trim());
+    box.classList.toggle("error", Boolean(hasInput));
+    box.textContent = hasInput ? error.message : "";
   }
 }
 
@@ -336,15 +353,16 @@ async function submitReceipt(event) {
   let calc;
   try { calc = receiptCalculation(); } catch (e) { return toast(e.message); }
   if (calc.calculated !== calc.actual) return toast("計算結果と支払総額が一致していません");
+  if (!confirm(`${calc.lines.length}件の明細を税込合計 ${yen(calc.actual)} で登録しますか？`)) return;
   const common = readCategoryFields($("#receipt-common-categories"));
   const roleIndex = state.axes.findIndex(a => a.id === expenseAxis().id);
   const created = calc.lines.map(line => {
     const categories = [...common]; categories[roleIndex] = line.categoryId || null;
-    return { id: uid("exp"), date: $("#receipt-date").value, amount: line.grossAmount, categories, memo: $("#receipt-memo").value.trim(), allocationStart: null, allocationEnd: null, sourceRuleId: null, sourceOccurrence: null, createdAt: new Date().toISOString() };
+    return { id: uid("exp"), date: $("#receipt-date").value, amount: line.grossAmount, categories, memo: line.memo.trim(), allocationStart: null, allocationEnd: null, sourceRuleId: null, sourceOccurrence: null, createdAt: new Date().toISOString() };
   });
   state.expenses.push(...created);
   await persist(`${created.length}件の支出を登録しました`);
-  ui.receiptLines = []; addReceiptLine(); $("#receipt-memo").value = ""; $("#receipt-total").value = "";
+  ui.receiptLines = []; addReceiptLine(); $("#receipt-total").value = ""; updateReceiptCheck();
 }
 
 function shiftMonth(month, delta) {
@@ -474,8 +492,17 @@ function summaryBounds() {
 function renderSummaryControls() {
   $("#summary-axis").innerHTML = state.axes.map(a => `<option value="${a.id}" ${ui.summaryAxis === a.id ? "selected" : ""}>${escapeHTML(a.name)}</option>`).join("");
   $("#summary-level").value = String(ui.summaryLevel);
-  renderCategoryFields($("#summary-filters"), state.axes.map(a => ui.summaryFilters[a.id] || null), { includeAll: true, prefix: "filter" });
-  $("#summary-filters").querySelectorAll("select").forEach(select => { select.name = select.dataset.axisId; });
+  $("#summary-filters").innerHTML = state.axes.map(axis => {
+    const selected = categoryById(ui.summaryFilters[axis.id]);
+    const path = selected?.axisId === axis.id ? categoryAncestors(selected.id) : [];
+    const major = path[0]?.id || "", middle = path[1]?.id || "", minor = path[2]?.id || "";
+    const options = (parentId, chosen, blank) => `<option value="">${blank}</option>${siblingCategories(axis.id, parentId, chosen).map(c => `<option value="${escapeHTML(c.id)}" ${chosen === c.id ? "selected" : ""}>${escapeHTML(c.name)}</option>`).join("")}`;
+    return `<div class="summary-filter-axis"><strong>${escapeHTML(axis.name)}</strong>
+      <label>大分類<select data-filter-axis="${axis.id}" data-filter-level="1">${options(null, major, "すべて")}</select></label>
+      ${major ? `<label>中分類<select data-filter-axis="${axis.id}" data-filter-level="2">${options(major, middle, "ここまで")}</select></label>` : ""}
+      ${middle ? `<label>小分類<select data-filter-axis="${axis.id}" data-filter-level="3">${options(middle, minor, "ここまで")}</select></label>` : ""}
+    </div>`;
+  }).join("");
 }
 
 function renderSummary() {
@@ -657,7 +684,7 @@ async function createCategory(axisId, parentId = null) {
     reading = readingInput.trim();
     if (!validReading(reading)) { toast("読み仮名はひらがなで入力してください"); return null; }
   }
-  const rateInput = prompt("消費税の既定税率（8 / 10）。空欄なら親分類の設定を引き継ぎ、設定がなければ8％", "");
+  const rateInput = prompt("消費税の既定税率（8 / 10）。空欄なら親分類の設定を引き継ぎます", String(parent ? inheritedTaxRate(parent.id) ?? 8 : 8));
   if (rateInput === null) return null;
   const trimmedRate = rateInput.trim();
   if (trimmedRate && !["8", "10"].includes(trimmedRate)) { toast("税率は8または10を入力してください"); return null; }
@@ -923,8 +950,8 @@ function bindEvents() {
   $$("#entry-mode button").forEach(b => b.addEventListener("click", () => setEntryMode(b.dataset.mode)));
   $("#expense-form").addEventListener("submit", submitExpense); $("#income-form").addEventListener("submit", submitIncome); $("#receipt-form").addEventListener("submit", submitReceipt);
   $("#add-receipt-line").addEventListener("click", () => { syncReceiptLinesFromDOM(); addReceiptLine(); });
-  $("#receipt-lines").addEventListener("click", e => { const id=e.target.closest("[data-remove-line]")?.dataset.removeLine; if(!id)return; syncReceiptLinesFromDOM(); ui.receiptLines=ui.receiptLines.filter(l=>l.id!==id); if(!ui.receiptLines.length)ui.receiptLines.push({id:uid("line"),amount:"",rate:8,categoryId:"",rateManual:false}); renderReceipt(); });
-  $("#receipt-lines").addEventListener("input", e => { if (e.target.matches('[data-field="amount"]')) updateReceiptCheck(); });
+  $("#receipt-lines").addEventListener("click", e => { const id=e.target.closest("[data-remove-line]")?.dataset.removeLine; if(!id)return; syncReceiptLinesFromDOM(); ui.receiptLines=ui.receiptLines.filter(l=>l.id!==id); if(!ui.receiptLines.length)ui.receiptLines.push({id:uid("line"),amount:"",memo:"",rate:8,categoryId:"",rateManual:false}); renderReceipt(); });
+  $("#receipt-lines").addEventListener("input", e => { if (e.target.matches('[data-field="amount"]')) { appendEmptyReceiptLineIfNeeded(e.target.closest(".receipt-line")); updateReceiptCheck(); } else if (e.target.matches('[data-field="memo"]')) syncReceiptLinesFromDOM(); });
   $("#receipt-lines").addEventListener("change", e => { if (!e.target.matches('[data-field="rate"]')) return; const line=ui.receiptLines.find(l=>l.id===e.target.closest(".receipt-line").dataset.lineId); if(line)line.rateManual=true; updateReceiptCheck(); });
   $("#receipt-tax-panel").addEventListener("input", updateReceiptCheck);
   document.addEventListener("categorychange", e => {
@@ -933,6 +960,7 @@ function bindEvents() {
     if (row) {
       const line=ui.receiptLines.find(l=>l.id===row.dataset.lineId);
       if (line) { line.categoryId=e.detail.categoryId; line.rateManual=false; line.rate=suggestedReceiptRate(line.categoryId, ui.receiptCommon); row.querySelector('[data-field="rate"]').value=String(line.rate); }
+      appendEmptyReceiptLineIfNeeded(row);
     } else if (picker.closest("#receipt-common-categories")) {
       ui.receiptCommon=readCategoryFields($("#receipt-common-categories"));
       ui.receiptLines.forEach(line => { if (!line.rateManual) line.rate=suggestedReceiptRate(line.categoryId,ui.receiptCommon); });
@@ -951,7 +979,14 @@ function bindEvents() {
   $$("#summary-chart-mode button").forEach(b=>b.addEventListener("click",()=>{ui.chartMode=b.dataset.chart;renderSummary();}));
   $$('[data-summary-shift]').forEach(b=>b.addEventListener("click",()=>shiftSummary(Number(b.dataset.summaryShift))));
   $("#summary-axis").addEventListener("change",e=>{ui.summaryAxis=e.target.value;renderSummary();}); $("#summary-level").addEventListener("change",e=>{ui.summaryLevel=Number(e.target.value);renderSummary();});
-  $("#summary-filters").addEventListener("change",e=>{if(e.target.dataset.axisId){ui.summaryFilters[e.target.dataset.axisId]=e.target.value||null;renderSummary();}});
+  $("#summary-filters").addEventListener("change",e=>{
+    const select=e.target.closest("[data-filter-axis]"); if(!select)return;
+    const axisId=select.dataset.filterAxis;
+    const level=Number(select.dataset.filterLevel);
+    const fallback=level>1?select.closest(".summary-filter-axis").querySelector(`[data-filter-level="${level-1}"]`)?.value:null;
+    ui.summaryFilters[axisId]=select.value||fallback||null;
+    renderSummary();
+  });
   $("#custom-range").addEventListener("change",renderSummary);
   let touchX=null; $("#screen-summary").addEventListener("touchstart",e=>touchX=e.changedTouches[0].clientX,{passive:true}); $("#screen-summary").addEventListener("touchend",e=>{if(touchX===null)return;const dx=e.changedTouches[0].clientX-touchX;touchX=null;if(Math.abs(dx)>55)shiftSummary(dx<0?1:-1);},{passive:true});
   $$("#record-kind button").forEach(b=>b.addEventListener("click",()=>{ui.recordsKind=b.dataset.kind;renderRecords();})); $("#records-month").addEventListener("change",e=>{ui.recordsMonth=e.target.value;renderRecords();});
