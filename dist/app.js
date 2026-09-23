@@ -569,12 +569,13 @@ function openExpenseDialog(id) {
 }
 
 function periodicExpenseDate(item) {
+  const current = todayISO();
   if (item.cadence === "monthly" && Number.isInteger(item.dayOfMonth)) {
-    const [year, month] = now.slice(0, 7).split("-").map(Number);
+    const [year, month] = current.slice(0, 7).split("-").map(Number);
     const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
-    return `${now.slice(0, 7)}-${String(Math.min(item.dayOfMonth, lastDay)).padStart(2, "0")}`;
+    return `${current.slice(0, 7)}-${String(Math.min(item.dayOfMonth, lastDay)).padStart(2, "0")}`;
   }
-  return now;
+  return current;
 }
 
 function openPeriodicExpenseRegistration(id) {
@@ -1002,7 +1003,8 @@ function periodicScheduleLabel(item) {
 function periodicMatches(item) {
   const feeId = item.categories?.[0];
   if (!feeId) return [];
-  return state.expenses.filter(expense => expense.date.startsWith(now.slice(0, 7)) && expense.categories?.[0] === feeId)
+  const currentMonth = todayISO().slice(0, 7);
+  return state.expenses.filter(expense => expense.date.startsWith(currentMonth) && expense.categories?.[0] === feeId)
     .sort((a, b) => a.date.localeCompare(b.date) || String(a.createdAt).localeCompare(String(b.createdAt)));
 }
 
