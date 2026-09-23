@@ -1,7 +1,7 @@
 const DB_NAME = "toshikakeibo";
 const STORE = "state";
 const KEY = "current";
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 const ACTIVE_AXIS_COUNT = 2;
 const DEFAULT_READINGS = { "食費": "しょくひ", "日用品": "にちようひん", "交通費": "こうつうひ", "住居費": "じゅうきょひ", "医療・健康": "いりょう けんこう", "趣味": "しゅみ", "その他": "そのた" };
 
@@ -20,7 +20,7 @@ export function defaultState() {
     axes,
     categories,
     incomeCategories: ["給与", "賞与", "その他"].map((name, i) => ({ id: `income_cat_${i + 1}`, name, active: true })),
-    expenses: [], incomes: [], recurringRules: [], recurringLogs: [],
+    expenses: [], incomes: [], recurringRules: [], recurringLogs: [], periodicExpenses: [],
     settings: { receiptAxisId: "axis_1" }
   };
 }
@@ -55,6 +55,7 @@ export function migrateState(value) {
     categories,
     expenses: (Array.isArray(source.expenses) ? source.expenses : []).map(expense => ({ ...expense, categories: normalizeSelections(expense.categories) })),
     recurringRules: (Array.isArray(source.recurringRules) ? source.recurringRules : []).map(rule => ({ ...rule, categories: normalizeSelections(rule.categories) })),
+    periodicExpenses: (Array.isArray(source.periodicExpenses) ? source.periodicExpenses : []).map(item => ({ ...item, categories: normalizeSelections(item.categories) })),
     incomeCategories: Array.isArray(source.incomeCategories) ? source.incomeCategories : fallback.incomeCategories,
     incomes: Array.isArray(source.incomes) ? source.incomes : [],
     recurringLogs: Array.isArray(source.recurringLogs) ? source.recurringLogs : [],

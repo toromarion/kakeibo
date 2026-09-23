@@ -43,16 +43,19 @@ const migrated = migrateState({
   categories: [1,2,3,4,5].map(i => ({ id: `c${i}`, axisId: `a${i}`, parentId: null, level: 1, name: `分類${i}`, active: true })),
   expenses: [{ id: 'e1', categories: ['c1','c2','c3','c4','c5'] }],
   recurringRules: [{ id: 'r1', categories: ['c1','c2','c3','c4','c5'] }],
+  periodicExpenses: [{ id: 'p1', name: '家賃', amount: null, cadence: 'monthly', interval: null, dayOfMonth: 27, monthOfYear: null, startDate: null, endDate: null, memo: '', categories: ['c1','c2','c3','c4','c5'] }],
   incomeCategories: [], incomes: [], recurringLogs: [], settings: { receiptAxisId: 'a4' }
 });
-assert.equal(migrated.schemaVersion, 4);
+assert.equal(migrated.schemaVersion, 5);
 assert.deepEqual(migrated.axes.map(axis => axis.id), ['a1','a2']);
 assert.deepEqual(migrated.categories.map(category => category.id), ['c1','c2']);
 assert.deepEqual(migrated.categories.map(category => category.sortOrder), [0,0]);
 assert.ok(migrated.categories.every(category => category.taxRate === null));
 assert.ok(migrated.categories.every(category => category.reading === ''));
 assert.equal(migrateState().categories.find(category => category.name === '食費').reading, 'しょくひ');
+assert.deepEqual(migrateState().periodicExpenses, []);
 assert.deepEqual(migrated.expenses[0].categories, ['c1','c2']);
 assert.deepEqual(migrated.recurringRules[0].categories, ['c1','c2']);
+assert.deepEqual(migrated.periodicExpenses[0].categories, ['c1','c2']);
 assert.equal(migrated.settings.receiptAxisId, 'a1');
 console.log('PASS: tax totals, gross-total receipt allocation, tie order, two-axis migration, partial-month allocation, leap day, period basis, CSV/ZIP value round trip.');

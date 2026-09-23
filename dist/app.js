@@ -559,7 +559,8 @@ function renderRecords() {
 
 function openExpenseDialog(id) {
   const expense = state.expenses.find(e => e.id === id); if (!expense) return;
-  const dialog = $("#record-dialog"); dialog.dataset.kind = "expense"; dialog.dataset.id = id;
+  const dialog = $("#record-dialog"); dialog.dataset.kind = "expense"; dialog.dataset.id = id; dialog.dataset.mode = "edit"; delete dialog.dataset.periodicId;
+  $("#delete-record").classList.remove("hidden");
   $("#dialog-title").textContent = "支出を編集";
   $("#dialog-fields").innerHTML = `<label>支払日<input id="edit-date" type="date" value="${expense.date}"></label><label>金額<input id="edit-amount" type="text" inputmode="numeric" value="${expense.amount.toLocaleString("ja-JP")}"></label><div id="edit-categories" class="category-fields"></div><label>メモ<textarea id="edit-memo" rows="2">${escapeHTML(expense.memo)}</textarea></label><div class="two-col"><label>配分開始<input id="edit-allocation-start" type="date" value="${expense.allocationStart || ""}"></label><label>配分終了<input id="edit-allocation-end" type="date" value="${expense.allocationEnd || ""}"></label></div>`;
   renderCategoryFields($("#edit-categories"), expense.categories, { prefix: "edit" });
@@ -567,9 +568,30 @@ function openExpenseDialog(id) {
   dialog.showModal();
 }
 
+function periodicExpenseDate(item) {
+  if (item.cadence === "monthly" && Number.isInteger(item.dayOfMonth)) {
+    const [year, month] = now.slice(0, 7).split("-").map(Number);
+    const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    return `${now.slice(0, 7)}-${String(Math.min(item.dayOfMonth, lastDay)).padStart(2, "0")}`;
+  }
+  return now;
+}
+
+function openPeriodicExpenseRegistration(id) {
+  const item = state.periodicExpenses.find(entry => entry.id === id); if (!item) return;
+  const dialog = $("#record-dialog"); dialog.dataset.kind = "expense"; dialog.dataset.id = ""; dialog.dataset.mode = "create"; dialog.dataset.periodicId = id;
+  $("#delete-record").classList.add("hidden");
+  $("#dialog-title").textContent = `${item.name}を登録`;
+  $("#dialog-fields").innerHTML = `<label>支払日<input id="edit-date" type="date" value="${periodicExpenseDate(item)}"></label><label>金額<input id="edit-amount" type="text" inputmode="numeric" value="${item.amount ? item.amount.toLocaleString("ja-JP") : ""}"></label><div id="edit-categories" class="category-fields"></div><label>メモ<textarea id="edit-memo" rows="2">${escapeHTML(item.memo || item.name)}</textarea></label><div class="two-col"><label>配分開始<input id="edit-allocation-start" type="date" value=""></label><label>配分終了<input id="edit-allocation-end" type="date" value=""></label></div>`;
+  renderCategoryFields($("#edit-categories"), item.categories, { prefix: "periodic-register" });
+  enhanceDateInputs(dialog);
+  dialog.showModal();
+}
+
 function openIncomeDialog(id) {
   const income = state.incomes.find(e => e.id === id); if (!income) return;
-  const dialog = $("#record-dialog"); dialog.dataset.kind = "income"; dialog.dataset.id = id;
+  const dialog = $("#record-dialog"); dialog.dataset.kind = "income"; dialog.dataset.id = id; dialog.dataset.mode = "edit"; delete dialog.dataset.periodicId;
+  $("#delete-record").classList.remove("hidden");
   $("#dialog-title").textContent = "収入を編集";
   $("#dialog-fields").innerHTML = `<label>日付<input id="edit-date" type="date" value="${income.date}"></label><label>金額<input id="edit-amount" type="text" inputmode="numeric" value="${income.amount.toLocaleString("ja-JP")}"></label><label>分類<select id="edit-income-category"><option value="">未分類</option>${state.incomeCategories.filter(c => c.active !== false || c.id === income.categoryId).map(c => `<option value="${c.id}" ${c.id === income.categoryId ? "selected" : ""}>${escapeHTML(c.name)}</option>`).join("")}</select></label><label>メモ<textarea id="edit-memo" rows="2">${escapeHTML(income.memo)}</textarea></label>`;
   enhanceDateInputs(dialog);
@@ -578,19 +600,21 @@ function openIncomeDialog(id) {
 
 async function saveDialogRecord(event) {
   event.preventDefault();
+  if (event.submitter?.value === "cancel") return $("#record-dialog").close();
   if (!$("#edit-date").value) return toast("日付を選んでください");
-  const dialog = $("#record-dialog"), kind = dialog.dataset.kind, id = dialog.dataset.id;
+  const dialog = $("#record-dialog"), kind = dialog.dataset.kind, id = dialog.dataset.id, mode = dialog.dataset.mode || "edit";
   const amount = parseMoney($("#edit-amount").value);
   if (!Number.isInteger(amount) || amount <= 0) return toast("正しい金額を入力してください");
   if (kind === "expense") {
-    const record = state.expenses.find(r => r.id === id);
     const start = $("#edit-allocation-start").value, end = $("#edit-allocation-end").value;
     if ((start || end) && (!start || !end || start > end)) return toast("対象期間を確認してください");
-    Object.assign(record, { date: $("#edit-date").value, amount, categories: readCategoryFields($("#edit-categories")), memo: $("#edit-memo").value.trim(), allocationStart: start || null, allocationEnd: end || null });
+    const values = { date: $("#edit-date").value, amount, categories: readCategoryFields($("#edit-categories")), memo: $("#edit-memo").value.trim(), allocationStart: start || null, allocationEnd: end || null };
+    if (mode === "create") state.expenses.push({ id: uid("exp"), ...values, sourceRuleId: null, sourceOccurrence: null, createdAt: new Date().toISOString() });
+    else Object.assign(state.expenses.find(r => r.id === id), values);
   } else {
     Object.assign(state.incomes.find(r => r.id === id), { date: $("#edit-date").value, amount, categoryId: $("#edit-income-category").value || null, memo: $("#edit-memo").value.trim() });
   }
-  await persist("記録を更新しました"); dialog.close(); renderRecords(); if (ui.screen === "calendar") renderCalendar();
+  await persist(mode === "create" ? "支出を登録しました" : "記録を更新しました"); dialog.close(); renderRecords(); if (ui.screen === "calendar") renderCalendar(); if (ui.settingsView === "periodic-expenses") renderPeriodicExpenseSettings();
 }
 
 async function deleteDialogRecord() {
@@ -600,7 +624,7 @@ async function deleteDialogRecord() {
     state.expenses = state.expenses.filter(r => r.id !== id);
     const log = state.recurringLogs.find(l => l.expenseId === id); if (log) { log.expenseId = null; log.status = "deleted"; }
   } else state.incomes = state.incomes.filter(r => r.id !== id);
-  await persist("記録を削除しました"); dialog.close(); renderRecords(); if (ui.screen === "calendar") renderCalendar();
+  await persist("記録を削除しました"); dialog.close(); renderRecords(); if (ui.screen === "calendar") renderCalendar(); if (ui.settingsView === "periodic-expenses") renderPeriodicExpenseSettings();
 }
 
 function ruleOccurrences(rule, through = now) {
@@ -650,7 +674,7 @@ async function processRecurring() {
 function renderSettings() {
   if (!ui.settingsView) { $(".settings-menu").classList.remove("hidden"); $("#settings-detail").innerHTML = ""; return; }
   $(".settings-menu").classList.add("hidden");
-  const renderers = { categories: renderCategorySettings, recurring: renderRecurringSettings, "income-categories": renderIncomeCategorySettings, data: renderDataSettings, install: renderInstallSettings };
+  const renderers = { categories: renderCategorySettings, "periodic-expenses": renderPeriodicExpenseSettings, recurring: renderRecurringSettings, "income-categories": renderIncomeCategorySettings, data: renderDataSettings, install: renderInstallSettings };
   renderers[ui.settingsView]?.();
 }
 
@@ -861,7 +885,7 @@ async function submitCategoryEdit(event) {
 async function deleteCategory(id) {
   const category = categoryById(id); if (!category) return;
   if (state.categories.some(c => c.parentId === id && c.active !== false)) return toast("先に子分類を削除してください");
-  const used = state.expenses.some(e => e.categories.includes(id)) || state.recurringRules.some(r => r.categories.includes(id));
+  const used = state.expenses.some(e => e.categories.includes(id)) || state.recurringRules.some(r => r.categories.includes(id)) || state.periodicExpenses.some(item => item.categories.includes(id));
   if (!confirm(used ? "この分類を一覧から非表示にします。既存の記録は分類名を保ったまま集計されます。" : "この分類を削除しますか？")) return;
   category.active = false; await persist("分類を非表示にしました"); renderCategorySettings(); renderEntry();
 }
@@ -961,6 +985,74 @@ function ruleCadenceLabel(rule) {
   return rule.interval === 1 ? "毎月" : `${rule.interval}か月ごと`;
 }
 
+function optionalNumber(value) {
+  if (String(value).trim() === "") return null;
+  const number = Number(value);
+  return Number.isInteger(number) ? number : NaN;
+}
+
+function periodicScheduleLabel(item) {
+  const parts = [];
+  if (item.cadence) parts.push(ruleCadenceLabel({ ...item, interval: item.interval || 1 }));
+  if (item.dayOfMonth) parts.push(`${item.dayOfMonth}日`);
+  if (item.monthOfYear) parts.push(`${item.monthOfYear}月`);
+  return parts.join("・") || "繰り返し未設定";
+}
+
+function periodicMatches(item) {
+  const feeId = item.categories?.[0];
+  if (!feeId) return [];
+  return state.expenses.filter(expense => expense.date.startsWith(now.slice(0, 7)) && expense.categories?.[0] === feeId)
+    .sort((a, b) => a.date.localeCompare(b.date) || String(a.createdAt).localeCompare(String(b.createdAt)));
+}
+
+function renderPeriodicExpenseSettings() {
+  const items = [...state.periodicExpenses].sort((a, b) => a.name.localeCompare(b.name, "ja"));
+  $("#settings-detail").innerHTML = settingsHeader("定期支出の登録") + `<div class="panel"><button class="primary large" id="new-periodic-expense">新しい定期支出を作る</button></div><div id="periodic-expense-editor"></div><div class="periodic-expense-list">${items.length ? items.map(item => {
+    const matches = periodicMatches(item);
+    const templateDetail = [item.amount ? yen(item.amount) : "金額未設定", item.categories?.[0] ? categoryPath(item.categories[0]) : "費目未設定", periodicScheduleLabel(item)].join("・");
+    return `<section class="periodic-expense-card"><div class="form-heading"><strong>${escapeHTML(item.name)}</strong><button type="button" class="mini-button" data-edit-periodic="${item.id}">設定を編集</button></div><p class="rule-meta">${escapeHTML(templateDetail)}</p>${matches.length ? `<div class="periodic-match-list">${matches.map(expense => `<button type="button" class="periodic-match" data-edit-expense="${expense.id}"><span><small>${escapeHTML(expense.date.replaceAll("-", "/"))}</small><strong>${escapeHTML(expense.memo || categorySummary(expense))}</strong></span><b>${yen(expense.amount)}</b><em>編集</em></button>`).join("")}</div>` : `<button type="button" class="primary periodic-register" data-register-periodic="${item.id}">登録</button>`}</section>`;
+  }).join("") : `<div class="panel empty-state">登録済みの定期支出はありません。</div>`}</div>`;
+}
+
+function showPeriodicExpenseEditor(id = null) {
+  const item = id ? state.periodicExpenses.find(entry => entry.id === id) : null;
+  const seed = item || { name: "", amount: null, cadence: null, interval: null, dayOfMonth: null, monthOfYear: null, startDate: null, endDate: null, categories: state.axes.map(() => null), memo: "" };
+  $("#periodic-expense-editor").innerHTML = `<form id="periodic-expense-form" class="panel form-stack" data-periodic-id="${item?.id || ""}"><h2>${item ? "定期支出を編集" : "定期支出を作成"}</h2><label>名前<input id="periodic-name" value="${escapeHTML(seed.name)}" required placeholder="例：家賃"></label><label>金額<input id="periodic-amount" type="text" inputmode="numeric" value="${seed.amount || ""}" placeholder="未入力でも保存できます"></label><div class="two-col"><label>繰り返し<select id="periodic-cadence"><option value="">未設定</option><option value="monthly" ${seed.cadence === "monthly" ? "selected" : ""}>月ごと</option><option value="weekly" ${seed.cadence === "weekly" ? "selected" : ""}>週ごと</option><option value="yearly" ${seed.cadence === "yearly" ? "selected" : ""}>年ごと</option></select></label><label>間隔<input id="periodic-interval" type="number" min="1" max="120" value="${seed.interval || ""}"></label></div><div class="two-col"><label>毎月・毎年の日<input id="periodic-day" type="number" min="1" max="31" value="${seed.dayOfMonth || ""}"></label><label>毎年の月<input id="periodic-month" type="number" min="1" max="12" value="${seed.monthOfYear || ""}"></label></div><div class="two-col"><label>開始日<input id="periodic-start" type="date" value="${seed.startDate || ""}"></label><label>終了日<input id="periodic-end" type="date" value="${seed.endDate || ""}"></label></div><div id="periodic-categories" class="category-fields"></div><label>メモ<textarea id="periodic-memo" rows="2">${escapeHTML(seed.memo || "")}</textarea></label><div class="dialog-actions">${item ? `<button type="button" class="danger" data-delete-periodic="${item.id}">削除</button>` : `<span></span>`}<button type="button" class="secondary" id="cancel-periodic-expense">キャンセル</button><button type="submit" class="primary">保存</button></div></form>`;
+  renderCategoryFields($("#periodic-categories"), seed.categories, { prefix: "periodic" });
+  enhanceDateInputs($("#periodic-expense-editor"));
+  $("#periodic-expense-editor").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+async function submitPeriodicExpense(event) {
+  event.preventDefault();
+  const form = event.target.closest("#periodic-expense-form"); if (!form) return;
+  const name = $("#periodic-name").value.trim();
+  if (!name) return toast("名前を入力してください");
+  const amountText = $("#periodic-amount").value.trim();
+  const amount = amountText ? parseMoney(amountText) : null;
+  const interval = optionalNumber($("#periodic-interval").value), day = optionalNumber($("#periodic-day").value), month = optionalNumber($("#periodic-month").value);
+  const startDate = $("#periodic-start").value || null, endDate = $("#periodic-end").value || null;
+  if (amount !== null && (!Number.isInteger(amount) || amount <= 0)) return toast("金額を確認してください");
+  if (Number.isNaN(interval) || (interval !== null && (interval < 1 || interval > 120))) return toast("間隔を確認してください");
+  if (Number.isNaN(day) || (day !== null && (day < 1 || day > 31))) return toast("日を確認してください");
+  if (Number.isNaN(month) || (month !== null && (month < 1 || month > 12))) return toast("月を確認してください");
+  if (startDate && endDate && endDate < startDate) return toast("終了日は開始日以降にしてください");
+  const id = form.dataset.periodicId;
+  const data = { id: id || uid("periodic"), name, amount, cadence: $("#periodic-cadence").value || null, interval, dayOfMonth: day, monthOfYear: month, startDate, endDate, categories: readCategoryFields($("#periodic-categories")), memo: $("#periodic-memo").value.trim() };
+  if (id) Object.assign(state.periodicExpenses.find(entry => entry.id === id), data); else state.periodicExpenses.push(data);
+  await persist("定期支出を保存しました");
+  renderPeriodicExpenseSettings();
+}
+
+async function deletePeriodicExpense(id) {
+  const item = state.periodicExpenses.find(entry => entry.id === id); if (!item) return;
+  if (!confirm(`「${item.name}」を削除しますか？`)) return;
+  state.periodicExpenses = state.periodicExpenses.filter(entry => entry.id !== id);
+  await persist("定期支出を削除しました");
+  renderPeriodicExpenseSettings();
+}
+
 function renderRecurringSettings() {
   $("#settings-detail").innerHTML = settingsHeader("定額支出の自動登録") + `<div class="panel"><button class="primary large" id="new-rule">新しい自動登録を作る</button></div><div id="rule-editor"></div>` + state.recurringRules.sort((a,b) => a.name.localeCompare(b.name,"ja")).map(rule => `<div class="panel rule-card ${rule.active === false ? "inactive" : ""}"><div class="form-heading"><strong>${escapeHTML(rule.name)}</strong><strong>${yen(rule.amount)}</strong></div><p class="rule-meta">${ruleCadenceLabel(rule)}・${rule.startDate}から${rule.endDate ? ` ${rule.endDate}まで` : " 継続"}</p><div class="two-col"><button class="secondary" data-edit-rule="${rule.id}">編集</button><button class="${rule.active === false ? "secondary" : "danger"}" data-toggle-rule="${rule.id}">${rule.active === false ? "再開" : "停止"}</button></div></div>`).join("");
 }
@@ -977,7 +1069,7 @@ function showRuleEditor(id = null) {
 async function submitRule(event) {
   event.preventDefault();
   if (!$("#rule-start").value) return toast("開始日を選んでください");
-  const form = event.currentTarget, id = form.dataset.ruleId;
+  const form = event.target.closest("#rule-form"), id = form.dataset.ruleId;
   const amount = parseMoney($("#rule-amount").value), interval = Number($("#rule-interval").value), day = Number($("#rule-day").value), month = Number($("#rule-month").value);
   const start = $("#rule-start").value, end = $("#rule-end").value;
   if (!Number.isInteger(amount) || amount <= 0 || !Number.isInteger(interval) || interval < 1) return toast("金額と間隔を確認してください");
@@ -999,13 +1091,14 @@ function exportRows() {
     { name:"expenses.csv", content:toCSV(expenses,expenseCols) },
     { name:"income_categories.csv", content:toCSV(state.incomeCategories.map(c=>({id:c.id,name:c.name,active:c.active!==false})),["id","name","active"]) },
     { name:"incomes.csv", content:toCSV(state.incomes.map(i=>({id:i.id,date:i.date,amount:i.amount,category_id:i.categoryId||"",category_name:state.incomeCategories.find(c=>c.id===i.categoryId)?.name||"",memo:i.memo,created_at:i.createdAt||""})),["id","date","amount","category_id","category_name","memo","created_at"]) },
+    { name:"periodic_expenses.csv", content:toCSV(state.periodicExpenses.map(item=>({id:item.id,name:item.name,amount:item.amount??"",cadence:item.cadence||"",interval:item.interval??"",day_of_month:item.dayOfMonth??"",month_of_year:item.monthOfYear??"",start_date:item.startDate||"",end_date:item.endDate||"",memo:item.memo||"",...Object.fromEntries(state.axes.map((a,i)=>[`axis${i+1}_id`,item.categories[i]||""]))})),["id","name","amount","cadence","interval","day_of_month","month_of_year","start_date","end_date","memo",...state.axes.map((a,i)=>`axis${i+1}_id`)]) },
     { name:"recurring_rules.csv", content:toCSV(state.recurringRules.map(r=>({id:r.id,name:r.name,amount:r.amount,cadence:r.cadence,interval:r.interval,day_of_month:r.dayOfMonth,month_of_year:r.monthOfYear,start_date:r.startDate,end_date:r.endDate||"",memo:r.memo,active:r.active!==false,...Object.fromEntries(state.axes.map((a,i)=>[`axis${i+1}_id`,r.categories[i]||""]))})),["id","name","amount","cadence","interval","day_of_month","month_of_year","start_date","end_date","memo","active",...state.axes.map((a,i)=>`axis${i+1}_id`)]) },
     { name:"recurring_logs.csv", content:toCSV(state.recurringLogs.map(l=>({rule_id:l.ruleId,occurrence_date:l.occurrenceDate,expense_id:l.expenseId||"",status:l.status})),["rule_id","occurrence_date","expense_id","status"]) }
   ];
 }
 
 function renderDataSettings() {
-  $("#settings-detail").innerHTML = settingsHeader("データの書き出し・復元") + `<div class="panel form-stack"><h2>完全バックアップ</h2><p class="hint">記録、分類、固定費の期間、自動登録と実行済み情報をCSV一式に保存します。レシートのまとまりは含みません。</p><div class="data-actions"><button class="primary" id="export-data">ZIPを書き出す</button><label>ZIPから復元<input id="import-data" type="file" accept=".zip,application/zip"></label></div></div><div class="panel"><h2>復元時の動作</h2><p class="hint">読み込んだファイルを検証した後、現在のデータをすべて置き換えます。途中で失敗した場合は置き換えません。</p></div>`;
+  $("#settings-detail").innerHTML = settingsHeader("データの書き出し・復元") + `<div class="panel form-stack"><h2>完全バックアップ</h2><p class="hint">記録、分類、固定費の期間、定期支出、自動登録と実行済み情報をCSV一式に保存します。レシートのまとまりは含みません。</p><div class="data-actions"><button class="primary" id="export-data">ZIPを書き出す</button><label>ZIPから復元<input id="import-data" type="file" accept=".zip,application/zip"></label></div></div><div class="panel"><h2>復元時の動作</h2><p class="hint">読み込んだファイルを検証した後、現在のデータをすべて置き換えます。途中で失敗した場合は置き換えません。</p></div>`;
 }
 
 function exportData() {
@@ -1020,7 +1113,7 @@ const validDate = value => /^\d{4}-\d{2}-\d{2}$/.test(value) && isoDate(parseISO
 function validateImported(next) {
   if (next.axes.length !== 2) throw new Error("分類軸は2つ必要です");
   const unique = list => new Set(list).size === list.length;
-  if (!unique(next.axes.map(a=>a.id)) || !unique(next.categories.map(c=>c.id)) || !unique(next.expenses.map(e=>e.id))) throw new Error("識別子が重複しています");
+  if (!unique(next.axes.map(a=>a.id)) || !unique(next.categories.map(c=>c.id)) || !unique(next.expenses.map(e=>e.id)) || !unique(next.periodicExpenses.map(item=>item.id))) throw new Error("識別子が重複しています");
   const axisIds = new Set(next.axes.map(a=>a.id)), categoryIds = new Set(next.categories.map(c=>c.id)), ruleIds = new Set(next.recurringRules.map(r=>r.id)), incomeCategoryIds = new Set(next.incomeCategories.map(c=>c.id)), expenseIds = new Set(next.expenses.map(e=>e.id));
   for (const c of next.categories) {
     if (!axisIds.has(c.axisId) || ![1,2,3].includes(c.level)) throw new Error("分類データの参照が不正です");
@@ -1035,6 +1128,12 @@ function validateImported(next) {
   }
   for (const i of next.incomes) if (!validDate(i.date) || !Number.isInteger(i.amount) || i.amount<=0 || (i.categoryId && !incomeCategoryIds.has(i.categoryId))) throw new Error("収入データが不正です");
   for (const r of next.recurringRules) if (!ruleIds.has(r.id) || !Number.isInteger(r.amount) || r.amount <= 0 || !["weekly","monthly","yearly"].includes(r.cadence) || r.categories.length !== 2 || r.categories.some((id,index)=>id && (!categoryIds.has(id) || next.categories.find(c=>c.id===id)?.axisId!==next.axes[index].id))) throw new Error("自動登録データが不正です");
+  for (const item of next.periodicExpenses) {
+    if (!item.id || !item.name || (item.amount !== null && (!Number.isInteger(item.amount) || item.amount <= 0)) || (item.cadence !== null && !["weekly","monthly","yearly"].includes(item.cadence))) throw new Error("定期支出データが不正です");
+    if ((item.interval !== null && (!Number.isInteger(item.interval) || item.interval < 1 || item.interval > 120)) || (item.dayOfMonth !== null && (!Number.isInteger(item.dayOfMonth) || item.dayOfMonth < 1 || item.dayOfMonth > 31)) || (item.monthOfYear !== null && (!Number.isInteger(item.monthOfYear) || item.monthOfYear < 1 || item.monthOfYear > 12))) throw new Error("定期支出の周期が不正です");
+    if ((item.startDate && !validDate(item.startDate)) || (item.endDate && !validDate(item.endDate)) || (item.startDate && item.endDate && item.startDate > item.endDate)) throw new Error("定期支出の期間が不正です");
+    if (item.categories.length !== 2 || item.categories.some((id,index)=>id && (!categoryIds.has(id) || next.categories.find(c=>c.id===id)?.axisId!==next.axes[index].id))) throw new Error("定期支出の分類が不正です");
+  }
   for (const l of next.recurringLogs) if (!ruleIds.has(l.ruleId) || !validDate(l.occurrenceDate) || !["generated","deleted"].includes(l.status) || (l.expenseId && !expenseIds.has(l.expenseId))) throw new Error("自動登録の履歴が不正です");
 }
 
@@ -1046,7 +1145,8 @@ async function importData(file) {
     if (required.some(name => !(name in files))) throw new Error("必要なCSVが不足しています");
     const manifest = parseCSV(files["manifest.csv"])[0];
     const importedSchema=Number(manifest?.schema_version);
-    if (manifest?.format !== "toshikakeibo" || ![1,2,3,4].includes(importedSchema)) throw new Error("対応していないバックアップ形式です");
+    if (manifest?.format !== "toshikakeibo" || ![1,2,3,4,5].includes(importedSchema)) throw new Error("対応していないバックアップ形式です");
+    if (importedSchema >= 5 && !("periodic_expenses.csv" in files)) throw new Error("定期支出のCSVが不足しています");
     const axesRows=parseCSV(files["axes.csv"]).sort((a,b)=>Number(a.position)-Number(b.position)).slice(0,2);
     const axes=axesRows.map(a=>({id:a.id,name:a.name,expenseRole:bool(a.receipt_axis)}));
     const importedAxisIds=new Set(axes.map(axis=>axis.id));
@@ -1060,9 +1160,11 @@ async function importData(file) {
     const expenses=parseCSV(files["expenses.csv"]).map(e=>({id:e.id,date:e.date,amount:Number(e.amount),memo:e.memo,categories:axes.map((a,i)=>e[`axis${i+1}_id`]||null),allocationStart:e.allocation_start||null,allocationEnd:e.allocation_end||null,sourceRuleId:e.source_rule_id||null,sourceOccurrence:e.source_occurrence||null,createdAt:e.created_at||""}));
     const incomeCategories=parseCSV(files["income_categories.csv"]).map(c=>({id:c.id,name:c.name,active:bool(c.active)}));
     const incomes=parseCSV(files["incomes.csv"]).map(i=>({id:i.id,date:i.date,amount:Number(i.amount),categoryId:i.category_id||null,memo:i.memo,createdAt:i.created_at||""}));
+    const optionalInteger=value=>value===""||value===undefined?null:Number(value);
+    const periodicExpenses=importedSchema>=5?parseCSV(files["periodic_expenses.csv"]).map(item=>({id:item.id,name:item.name,amount:optionalInteger(item.amount),cadence:item.cadence||null,interval:optionalInteger(item.interval),dayOfMonth:optionalInteger(item.day_of_month),monthOfYear:optionalInteger(item.month_of_year),startDate:item.start_date||null,endDate:item.end_date||null,memo:item.memo||"",categories:axes.map((a,i)=>item[`axis${i+1}_id`]||null)})):[];
     const recurringRules=parseCSV(files["recurring_rules.csv"]).map(r=>({id:r.id,name:r.name,amount:Number(r.amount),cadence:r.cadence,interval:Number(r.interval),dayOfMonth:Number(r.day_of_month),monthOfYear:Number(r.month_of_year),startDate:r.start_date,endDate:r.end_date||null,memo:r.memo,active:bool(r.active),categories:axes.map((a,i)=>r[`axis${i+1}_id`]||null)}));
     const recurringLogs=parseCSV(files["recurring_logs.csv"]).map(l=>({ruleId:l.rule_id,occurrenceDate:l.occurrence_date,expenseId:l.expense_id||null,status:l.status}));
-    const next={schemaVersion:4,axes,categories:cats,incomeCategories,expenses,incomes,recurringRules,recurringLogs,settings:{receiptAxisId:axes.find(a=>a.expenseRole)?.id||axes[0].id}};
+    const next={schemaVersion:5,axes,categories:cats,incomeCategories,expenses,incomes,recurringRules,recurringLogs,periodicExpenses,settings:{receiptAxisId:axes.find(a=>a.expenseRole)?.id||axes[0].id}};
     validateImported(next);
     if (!confirm(`支出${expenses.length}件、収入${incomes.length}件を復元し、現在の全データを置き換えます。よろしいですか？`)) return;
     await saveState(next); state=next; await processRecurring(); renderEntry(); renderSettings(); toast("データを復元しました");
@@ -1145,7 +1247,7 @@ function bindEvents() {
       if (!$("#bulk-category-rows .bulk-category-row")) $("#bulk-category-rows").innerHTML = bulkCategoryRowMarkup();
     }
   });
-  $("#screen-settings").addEventListener("click",handleSettingsClick); $("#screen-settings").addEventListener("change",handleSettingsChange); $("#screen-settings").addEventListener("submit",e=>{if(e.target.id==="rule-form")submitRule(e);});
+  $("#screen-settings").addEventListener("click",handleSettingsClick); $("#screen-settings").addEventListener("change",handleSettingsChange); $("#screen-settings").addEventListener("submit",e=>{if(e.target.id==="rule-form")submitRule(e);if(e.target.id==="periodic-expense-form")submitPeriodicExpense(e);});
 }
 
 function shiftSummary(delta) {
@@ -1170,6 +1272,11 @@ async function handleSettingsClick(e) {
   }
   const ri=e.target.closest("[data-rename-income-cat]");if(ri){const c=state.incomeCategories.find(x=>x.id===ri.dataset.renameIncomeCat);const name=prompt("分類名を変更",c.name);if(name?.trim()){c.name=name.trim();await persist("分類名を変更しました");renderIncomeCategorySettings();renderEntry();}return;}
   const di=e.target.closest("[data-delete-income-cat]");if(di){const c=state.incomeCategories.find(x=>x.id===di.dataset.deleteIncomeCat);if(confirm("この分類を非表示にしますか？")){c.active=false;await persist("分類を非表示にしました");renderIncomeCategorySettings();renderEntry();}return;}
+  if(e.target.id==="new-periodic-expense")return showPeriodicExpenseEditor();
+  const periodicEdit=e.target.closest("[data-edit-periodic]");if(periodicEdit)return showPeriodicExpenseEditor(periodicEdit.dataset.editPeriodic);
+  const periodicRegister=e.target.closest("[data-register-periodic]");if(periodicRegister)return openPeriodicExpenseRegistration(periodicRegister.dataset.registerPeriodic);
+  const periodicDelete=e.target.closest("[data-delete-periodic]");if(periodicDelete)return deletePeriodicExpense(periodicDelete.dataset.deletePeriodic);
+  if(e.target.id==="cancel-periodic-expense"){$("#periodic-expense-editor").innerHTML="";return;}
   if(e.target.id==="new-rule")return showRuleEditor();
   const er=e.target.closest("[data-edit-rule]");if(er)return showRuleEditor(er.dataset.editRule);
   const tr=e.target.closest("[data-toggle-rule]");if(tr){const r=state.recurringRules.find(x=>x.id===tr.dataset.toggleRule);r.active=!r.active;await persist(r.active?"自動登録を再開しました":"自動登録を停止しました");if(r.active)await processRecurring();renderRecurringSettings();return;}
