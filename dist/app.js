@@ -103,12 +103,12 @@ function expenseAxis() {
   return axisById(state.settings.receiptAxisId) || state.axes.find(a => a.expenseRole) || state.axes[0];
 }
 
-function categoryPickerMarkup(axis, index, selectedId, prefix) {
+function categoryPickerMarkup(axis, index, selectedId, prefix, { maxLevel = null, label = axis.name } = {}) {
   const id = `${prefix}-${index}`;
-  return `<div class="category-picker" data-axis-id="${escapeHTML(axis.id)}" data-axis-index="${index}" data-selected="${escapeHTML(selectedId || "")}" id="${id}">
-    <div class="category-picker-heading"><span>${escapeHTML(axis.name)}</span></div>
+  return `<div class="category-picker" data-axis-id="${escapeHTML(axis.id)}" data-axis-index="${index}" data-selected="${escapeHTML(selectedId || "")}" ${maxLevel ? `data-max-level="${maxLevel}"` : ""} id="${id}">
+    <div class="category-picker-heading"><span>${escapeHTML(label)}</span></div>
     <button type="button" class="category-choice" data-picker-open aria-expanded="false"><span class="category-choice-text">${escapeHTML(selectedId ? categoryPath(selectedId) : "分類なし")}</span></button>
-    <button type="button" class="category-clear" data-picker-clear aria-label="${escapeHTML(axis.name)}を消す">×</button>
+    <button type="button" class="category-clear" data-picker-clear aria-label="${escapeHTML(label)}を消す">×</button>
     <div class="category-picker-panel hidden"></div>
   </div>`;
 }
@@ -133,15 +133,16 @@ function renderPickerPanel(picker, parentId = null, query = "", preserveInput = 
   const selectedId = picker.dataset.selected || null;
   const parent = categoryById(parentId);
   const level = parent ? parent.level + 1 : 1;
+  const maxLevel = Number(picker.dataset.maxLevel) || 3;
   const normalizedQuery = normalizedSearch(query);
   const results = normalizedQuery
-    ? activeCategories(axisId).filter(c => normalizedSearch(`${categoryPath(c.id)} ${categoryReadingPath(c.id)}`).includes(normalizedQuery))
+    ? activeCategories(axisId).filter(c => c.level <= maxLevel && normalizedSearch(`${categoryPath(c.id)} ${categoryReadingPath(c.id)}`).includes(normalizedQuery))
     : siblingCategories(axisId, parentId, selectedId);
   panel.dataset.parentId = parentId || "";
   const contents = `<div class="category-candidates">
     <div class="category-step">${parent ? `${escapeHTML(categoryPath(parentId))} › ` : ""}${["", "大分類", "中分類", "小分類"][level]}</div>
-    <div class="category-results">${results.map(c => `<button type="button" data-picker-pick="${escapeHTML(c.id)}">${escapeHTML(query ? categoryPath(c.id) : c.name)}${query && c.reading ? `<small>${escapeHTML(c.reading)}</small>` : ""}</button>`).join("")}<button type="button" data-picker-none>分類なし${parent ? "（ここで決定）" : ""}</button></div>
-    ${!query && level <= 3 ? `<button type="button" class="category-add" data-picker-add>＋ ${["", "大分類", "中分類", "小分類"][level]}を追加</button>` : ""}</div>`;
+    <div class="category-results">${results.map(c => `<button type="button" data-picker-pick="${escapeHTML(c.id)}">${escapeHTML(query ? categoryPath(c.id) : c.name)}${query && c.reading ? `<small>${escapeHTML(c.reading)}</small>` : ""}</button>`).join("")}${picker.dataset.maxLevel ? "" : `<button type="button" data-picker-none>分類なし${parent ? "（ここで決定）" : ""}</button>`}</div>
+    ${!query && level <= maxLevel ? `<button type="button" class="category-add" data-picker-add>＋ ${["", "大分類", "中分類", "小分類"][level]}を追加</button>` : ""}</div>`;
   if (preserveInput && panel.querySelector(".category-candidates")) {
     // Keep the live input node and IME composition intact; replace only candidates.
     panel.querySelector(".category-candidates").outerHTML = contents;
@@ -163,7 +164,7 @@ async function addCategoryFromPicker(picker) {
   const parentId = panel.dataset.parentId || null;
   const category = await createCategory(picker.dataset.axisId, parentId);
   if (!category) return;
-  if (category.level === 3) { setPickerSelection(picker, category.id); return; }
+  if (category.level >= (Number(picker.dataset.maxLevel) || 3)) { setPickerSelection(picker, category.id); return; }
   renderPickerPanel(picker, category.id);
   const input = picker.querySelector(".category-search");
   if (input) input.focus();
@@ -193,7 +194,7 @@ function bindCategoryPickers() {
       const category = categoryById(picked.dataset.pickerPick);
       if (!category) return;
       const query = picker.querySelector(".category-search")?.value.trim();
-      if (query || category.level === 3) setPickerSelection(picker, category.id);
+      if ((query && !picker.dataset.maxLevel) || category.level >= (Number(picker.dataset.maxLevel) || 3)) setPickerSelection(picker, category.id);
       else { renderPickerPanel(picker, category.id); picker.querySelector(".category-search").focus(); }
     }
   });
@@ -659,7 +660,7 @@ function settingsHeader(title) {
 
 function renderCategorySettings() {
   const detail = $("#settings-detail");
-  detail.innerHTML = settingsHeader("分類軸と項目") + `<div class="panel compact-controls"><label>レシート明細で変える軸<select id="receipt-axis-setting">${state.axes.map(a => `<option value="${a.id}" ${a.id === expenseAxis()?.id ? "selected" : ""}>${escapeHTML(a.name)}</option>`).join("")}</select></label><p class="hint">レシート入力で、明細ごとに選ぶ分類軸です。</p></div>` + state.axes.map(axis => {
+  detail.innerHTML = settingsHeader("分類軸と項目") + `<div class="panel compact-controls"><label>レシート明細で変える軸<select id="receipt-axis-setting">${state.axes.map(a => `<option value="${a.id}" ${a.id === expenseAxis()?.id ? "selected" : ""}>${escapeHTML(a.name)}</option>`).join("")}</select></label><p class="hint">レシート入力で、明細ごとに選ぶ分類軸です。</p></div><button type="button" class="secondary bulk-category-launch" id="open-bulk-categories">＋ 費目の小分類を一括登録</button>` + state.axes.map(axis => {
     return `<div class="panel axis-card" data-axis-card="${axis.id}"><label>分類軸の名前<input data-axis-name="${axis.id}" value="${escapeHTML(axis.name)}"></label>${renderCategoryTree(axis.id)}<button class="secondary" data-add-root="${axis.id}">＋ 大分類を追加</button></div>`;
   }).join("");
 }
@@ -673,28 +674,156 @@ function renderCategoryTree(axisId, parentId = null) {
   }).join("")}</ul>`;
 }
 
+let bulkCategoryPending = [];
+let bulkCategoryRowNumber = 0;
+let bulkCategorySaving = false;
+let pendingCategoryCreate = null;
+
+function bulkCategoryRowMarkup(parentId = "") {
+  const number = ++bulkCategoryRowNumber;
+  return `<div class="bulk-category-row" data-bulk-row="${number}">
+    <div class="form-heading"><strong>小分類 ${number}</strong><button type="button" class="text-button bulk-category-remove" data-bulk-remove="${number}" aria-label="小分類 ${number} を削除">×</button></div>
+    ${categoryPickerMarkup(state.axes[0], 0, parentId, `bulk-parent-${number}`, { maxLevel: 2, label: "大分類・中分類" })}
+    <label>小分類名<input data-bulk-field="name" autocomplete="off" placeholder="例：鮭"></label>
+    <label>読み仮名（ひらがな）<input data-bulk-field="reading" autocomplete="off" placeholder="例：さけ"></label>
+    <label>消費税率<select data-bulk-field="tax"><option value="8">8％</option><option value="10">10％</option></select></label>
+  </div>`;
+}
+
+function openBulkCategories() {
+  bulkCategoryPending = [];
+  bulkCategoryRowNumber = 0;
+  $("#bulk-category-rows").innerHTML = bulkCategoryRowMarkup();
+  showBulkCategoryPhase("edit");
+  $("#bulk-category-dialog").showModal();
+}
+
+function showBulkCategoryPhase(phase) {
+  $("#bulk-category-form").classList.toggle("hidden", phase !== "edit");
+  $("#bulk-category-warning").classList.toggle("hidden", phase !== "warning");
+  $("#bulk-category-review").classList.toggle("hidden", phase !== "review");
+  $("#bulk-category-dialog .dialog-card").scrollTop = 0;
+}
+
+function appendBulkCategoryRowIfNeeded(input) {
+  const row = input.closest(".bulk-category-row");
+  if (!input.value.trim() || row !== $("#bulk-category-rows .bulk-category-row:last-child")) return;
+  const parentId = row.querySelector(".category-picker").dataset.selected;
+  $("#bulk-category-rows").insertAdjacentHTML("beforeend", bulkCategoryRowMarkup(parentId));
+}
+
+function collectBulkCategories() {
+  const entries = [];
+  for (const row of $$("#bulk-category-rows .bulk-category-row")) {
+    const parentId = row.querySelector(".category-picker").dataset.selected;
+    const name = row.querySelector('[data-bulk-field="name"]').value.trim();
+    const reading = row.querySelector('[data-bulk-field="reading"]').value.trim();
+    const taxRate = Number(row.querySelector('[data-bulk-field="tax"]').value);
+    if (!name && !reading) continue;
+    if (!name) throw new Error("読み仮名を入力した行には小分類名も入力してください");
+    const parent = categoryById(parentId);
+    if (!parent || parent.axisId !== state.axes[0].id || parent.level !== 2 || parent.active === false) throw new Error(`「${name}」の大分類・中分類を選択してください`);
+    if (!validReading(reading)) throw new Error(`「${name}」の読み仮名はひらがなで入力してください`);
+    if (![8, 10].includes(taxRate)) throw new Error(`「${name}」の消費税率を確認してください`);
+    entries.push({ parentId, name, reading, taxRate });
+  }
+  if (!entries.length) throw new Error("小分類名を入力してください");
+  return entries;
+}
+
+function bulkCategoryDuplicates(entries) {
+  const seen = new Set();
+  const existing = new Set(state.categories.filter(category => category.axisId === state.axes[0].id && category.level === 3).map(category => category.name.normalize("NFKC").trim()));
+  return entries.filter(entry => {
+    const name = entry.name.normalize("NFKC").trim();
+    const duplicate = existing.has(name) || seen.has(name);
+    seen.add(name);
+    return duplicate;
+  });
+}
+
+function showBulkCategoryReview() {
+  $("#bulk-category-review-list").innerHTML = bulkCategoryPending.map(entry => `<li><strong>${escapeHTML(categoryPath(entry.parentId))} › ${escapeHTML(entry.name)}</strong><small>${escapeHTML(entry.reading || "読み仮名なし")}・${entry.taxRate}％</small></li>`).join("");
+  $("#bulk-category-review-count").textContent = `${bulkCategoryPending.length}件の小分類を登録しますか？`;
+  showBulkCategoryPhase("review");
+}
+
+function submitBulkCategoryDraft(event) {
+  event.preventDefault();
+  try { bulkCategoryPending = collectBulkCategories(); }
+  catch (error) { toast(error.message); return; }
+  const duplicates = bulkCategoryDuplicates(bulkCategoryPending);
+  if (duplicates.length) {
+    const existingNames = new Set(state.categories.filter(category => category.axisId === state.axes[0].id && category.level === 3).map(category => category.name.normalize("NFKC").trim()));
+    $("#bulk-category-warning-title").textContent = duplicates.some(entry => existingNames.has(entry.name.normalize("NFKC").trim()))
+      ? "登録済みのものがありそうですが、登録しますか？"
+      : "登録予定の一覧に同じ名前があります。登録しますか？";
+    $("#bulk-category-duplicate-list").innerHTML = duplicates.map(entry => `<li>${escapeHTML(entry.name)}</li>`).join("");
+    showBulkCategoryPhase("warning");
+  } else showBulkCategoryReview();
+}
+
+async function registerBulkCategories() {
+  if (!bulkCategoryPending.length || bulkCategorySaving) return;
+  bulkCategorySaving = true;
+  $("#bulk-review-register").disabled = true;
+  const previousCategories = state.categories;
+  const previousExpanded = new Set(ui.categoryExpanded);
+  state.categories = [...state.categories];
+  for (const entry of bulkCategoryPending) {
+    const siblings = siblingCategories(state.axes[0].id, entry.parentId);
+    state.categories.push({ id: uid("cat"), axisId: state.axes[0].id, parentId: entry.parentId, level: 3,
+      name: entry.name, reading: entry.reading, active: true,
+      sortOrder: siblings.length ? Math.max(...siblings.map(category => category.sortOrder ?? 0)) + 1 : 0,
+      taxRate: entry.taxRate });
+    ui.categoryExpanded.add(entry.parentId);
+  }
+  try { await persist(`${bulkCategoryPending.length}件の小分類を登録しました`); }
+  catch (error) { state.categories = previousCategories; ui.categoryExpanded = previousExpanded; toast(`登録できません: ${error.message}`); return; }
+  finally { bulkCategorySaving = false; $("#bulk-review-register").disabled = false; }
+  bulkCategoryPending = [];
+  $("#bulk-category-dialog").close();
+  renderCategorySettings();
+  renderEntry();
+}
+
 async function createCategory(axisId, parentId = null) {
   const parent = parentId ? categoryById(parentId) : null;
-  const name = prompt(parent ? `${parent.name}の下に追加する分類名` : "大分類の名前");
-  if (!name?.trim()) return null;
-  let reading = "";
-  if (isFeeAxis(axisId)) {
-    const readingInput = prompt("読み仮名（ひらがな、任意）", "");
-    if (readingInput === null) return null;
-    reading = readingInput.trim();
-    if (!validReading(reading)) { toast("読み仮名はひらがなで入力してください"); return null; }
-  }
-  const rateInput = prompt("消費税の既定税率（8 / 10）。空欄なら親分類の設定を引き継ぎます", String(parent ? inheritedTaxRate(parent.id) ?? 8 : 8));
-  if (rateInput === null) return null;
-  const trimmedRate = rateInput.trim();
-  if (trimmedRate && !["8", "10"].includes(trimmedRate)) { toast("税率は8または10を入力してください"); return null; }
+  const values = await new Promise(resolve => {
+    pendingCategoryCreate = resolve;
+    $("#category-create-title").textContent = parent ? `${categoryPath(parent.id)}に${["", "", "中分類", "小分類"][parent.level + 1]}を追加` : "大分類を追加";
+    $("#category-create-name").value = "";
+    $("#category-create-reading").value = "";
+    $("#category-create-reading-field").classList.toggle("hidden", !isFeeAxis(axisId));
+    $("#category-create-tax").value = String(parent ? inheritedTaxRate(parent.id) ?? 8 : 8);
+    $("#category-create-dialog").showModal();
+    $("#category-create-name").focus();
+  });
+  if (!values) return null;
   const siblings = siblingCategories(axisId, parentId);
-  const category = { id: uid("cat"), axisId, parentId: parent?.id || null, level: parent ? parent.level + 1 : 1, name: name.trim(), reading, active: true, sortOrder: siblings.length ? Math.max(...siblings.map(item => item.sortOrder ?? 0)) + 1 : 0, taxRate: trimmedRate ? Number(trimmedRate) : null };
+  const category = { id: uid("cat"), axisId, parentId: parent?.id || null, level: parent ? parent.level + 1 : 1, name: values.name, reading: values.reading, active: true, sortOrder: siblings.length ? Math.max(...siblings.map(item => item.sortOrder ?? 0)) + 1 : 0, taxRate: values.taxRate };
   state.categories.push(category);
   if (parent) ui.categoryExpanded.add(parent.id);
   await persist("分類を追加しました");
   if (ui.settingsView === "categories") renderCategorySettings();
   return category;
+}
+
+function finishCategoryCreate(values = null) {
+  $("#category-create-dialog").close();
+  const resolve = pendingCategoryCreate;
+  pendingCategoryCreate = null;
+  resolve?.(values);
+}
+
+function submitCategoryCreate(event) {
+  event.preventDefault();
+  const name = $("#category-create-name").value.trim();
+  const reading = $("#category-create-reading-field").classList.contains("hidden") ? "" : $("#category-create-reading").value.trim();
+  if (!name) return toast("分類名を入力してください");
+  if (!validReading(reading)) return toast("読み仮名はひらがなで入力してください");
+  const tax = $("#category-create-tax").value;
+  finishCategoryCreate({ name, reading, taxRate: tax ? Number(tax) : null });
 }
 
 async function addCategory(axisId, parentId = null) {
@@ -992,6 +1121,30 @@ function bindEvents() {
   $$("#record-kind button").forEach(b=>b.addEventListener("click",()=>{ui.recordsKind=b.dataset.kind;renderRecords();})); $("#records-month").addEventListener("change",e=>{ui.recordsMonth=e.target.value;renderRecords();});
   $("#record-dialog-form").addEventListener("submit",saveDialogRecord); $("#delete-record").addEventListener("click",deleteDialogRecord);
   $("#category-dialog-form").addEventListener("submit",submitCategoryEdit); $("#cancel-category-edit").addEventListener("click",()=>$("#category-dialog").close());
+  $("#category-create-form").addEventListener("submit", submitCategoryCreate);
+  $("#cancel-category-create").addEventListener("click", () => finishCategoryCreate());
+  $("#category-create-dialog").addEventListener("cancel", event => { event.preventDefault(); finishCategoryCreate(); });
+  $("#bulk-category-form").addEventListener("submit", submitBulkCategoryDraft);
+  $("#bulk-category-dialog").addEventListener("input", event => {
+    if (event.target.matches('[data-bulk-field="name"]')) appendBulkCategoryRowIfNeeded(event.target);
+  });
+  $("#bulk-category-dialog").addEventListener("categorychange", event => {
+    const row = event.target.closest(".bulk-category-row");
+    const next = row?.nextElementSibling;
+    if (!next || next.querySelector('[data-bulk-field="name"]').value.trim() || next.querySelector('[data-bulk-field="reading"]').value.trim()) return;
+    setPickerSelection(next.querySelector(".category-picker"), event.detail.categoryId);
+  });
+  $("#bulk-category-dialog").addEventListener("click", event => {
+    const id = event.target.id;
+    if (["close-bulk-categories", "cancel-bulk-categories"].includes(id)) $("#bulk-category-dialog").close();
+    else if (id === "bulk-duplicate-cancel" || id === "bulk-review-cancel") showBulkCategoryPhase("edit");
+    else if (id === "bulk-duplicate-ok") showBulkCategoryReview();
+    else if (id === "bulk-review-register") registerBulkCategories();
+    else if (event.target.closest("[data-bulk-remove]")) {
+      event.target.closest(".bulk-category-row").remove();
+      if (!$("#bulk-category-rows .bulk-category-row")) $("#bulk-category-rows").innerHTML = bulkCategoryRowMarkup();
+    }
+  });
   $("#screen-settings").addEventListener("click",handleSettingsClick); $("#screen-settings").addEventListener("change",handleSettingsChange); $("#screen-settings").addEventListener("submit",e=>{if(e.target.id==="rule-form")submitRule(e);});
 }
 
@@ -1006,6 +1159,7 @@ async function handleSettingsClick(e) {
   if(!e.target.closest(".category-actions-menu"))closeCategoryMenus();
   const view=e.target.closest("[data-settings-view]"); if(view){ui.settingsView=view.dataset.settingsView;renderSettings();return;}
   if(e.target.closest("[data-settings-back]")){ui.settingsView=null;renderSettings();return;}
+  if(e.target.id==="open-bulk-categories"){openBulkCategories();return;}
   const expand=e.target.closest("[data-expand-category]");if(expand){const id=expand.dataset.expandCategory;ui.categoryExpanded.has(id)?ui.categoryExpanded.delete(id):ui.categoryExpanded.add(id);renderCategorySettings();return;}
   const root=e.target.closest("[data-add-root]");if(root)return addCategory(root.dataset.addRoot);
   const child=e.target.closest("[data-category-add]");if(child){const c=categoryById(child.dataset.categoryAdd);return addCategory(c.axisId,c.id);}

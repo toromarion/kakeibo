@@ -172,6 +172,36 @@
     </form>
   </dialog>
 
+  <dialog id="category-create-dialog" aria-label="分類を追加">
+    <form class="dialog-card form-stack" id="category-create-form">
+      <h2 id="category-create-title">分類を追加</h2>
+      <label>分類名<input id="category-create-name" required autocomplete="off"></label>
+      <label id="category-create-reading-field">読み仮名（ひらがな）<input id="category-create-reading" autocomplete="off"></label>
+      <label>消費税の既定税率<select id="category-create-tax"><option value="8">8％</option><option value="10">10％</option><option value="">未設定（親の設定を使用）</option></select></label>
+      <div class="dialog-actions"><button type="button" class="secondary" id="cancel-category-create">キャンセル</button><button type="submit" class="primary">追加する</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="bulk-category-dialog" aria-label="費目の小分類を一括登録">
+    <div class="dialog-card">
+      <div class="form-heading"><h2>費目の小分類を一括登録</h2><button type="button" class="icon-button" id="close-bulk-categories" aria-label="閉じる">×</button></div>
+      <form id="bulk-category-form" class="form-stack" autocomplete="off">
+        <div id="bulk-category-rows"></div>
+        <div class="dialog-actions"><button type="button" class="secondary" id="cancel-bulk-categories">キャンセル</button><button type="submit" class="primary">登録内容を確認</button></div>
+      </form>
+      <section id="bulk-category-warning" class="bulk-category-phase hidden">
+        <h3 id="bulk-category-warning-title">登録済みのものがありそうですが、登録しますか？</h3>
+        <ul id="bulk-category-duplicate-list"></ul>
+        <div class="dialog-actions"><button type="button" class="secondary" id="bulk-duplicate-cancel">キャンセル</button><button type="button" class="primary" id="bulk-duplicate-ok">OK</button></div>
+      </section>
+      <section id="bulk-category-review" class="bulk-category-phase hidden">
+        <h3 id="bulk-category-review-count"></h3>
+        <ul id="bulk-category-review-list"></ul>
+        <div class="dialog-actions"><button type="button" class="secondary" id="bulk-review-cancel">キャンセル</button><button type="button" class="primary" id="bulk-review-register">登録する</button></div>
+      </section>
+    </div>
+  </dialog>
+
   <dialog id="date-dialog" aria-label="日付を選択"><div class="date-picker"><div class="date-picker-head"><button type="button" data-date-shift="-1" aria-label="前月">‹</button><strong id="date-picker-month"></strong><button type="button" data-date-shift="1" aria-label="翌月">›</button></div><div class="date-picker-weekdays"><span>日</span><span>月</span><span>火</span><span>水</span><span>木</span><span>金</span><span>土</span></div><div id="date-picker-days" class="date-picker-days"></div><div class="date-picker-actions"><button type="button" data-date-today>今日</button><button type="button" data-date-clear>日付を消す</button><button type="button" data-date-close>閉じる</button></div></div></dialog>
 
   <div id="toast" role="status" aria-live="polite"></div>
