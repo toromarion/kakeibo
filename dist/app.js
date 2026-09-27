@@ -128,27 +128,34 @@ function readCategoryFields(container) {
   return result;
 }
 
-function renderPickerPanel(picker, parentId = null, query = "", preserveInput = false) {
+function renderPickerPanel(picker, parentId = null, query = "", preserveInput = false, requestedMode = null) {
   const panel = picker.querySelector(".category-picker-panel");
   const axisId = picker.dataset.axisId;
   const selectedId = picker.dataset.selected || null;
   const parent = categoryById(parentId);
   const level = parent ? parent.level + 1 : 1;
   const maxLevel = Number(picker.dataset.maxLevel) || 3;
+  const mode = requestedMode || panel.dataset.mode || "search";
   const normalizedQuery = normalizedSearch(query);
-  const results = normalizedQuery
+  if (!preserveInput) panel.classList.remove("viewing-results");
+  const results = mode === "search" && normalizedQuery
     ? activeCategories(axisId).filter(c => c.level <= maxLevel && normalizedSearch(`${categoryPath(c.id)} ${categoryReadingPath(c.id)}`).includes(normalizedQuery))
-    : siblingCategories(axisId, parentId, selectedId);
+    : mode === "browse" ? siblingCategories(axisId, parentId, selectedId) : [];
   panel.dataset.parentId = parentId || "";
-  const contents = `<div class="category-candidates">
+  panel.dataset.mode = mode;
+  const resultButtons = results.map(c => `<button type="button" data-picker-pick="${escapeHTML(c.id)}">${escapeHTML(mode === "search" ? categoryPath(c.id) : c.name)}${mode === "search" && c.reading ? `<small>${escapeHTML(c.reading)}</small>` : ""}</button>`).join("");
+  const contents = mode === "search" ? `<div class="category-candidates search-first-results">
+    ${normalizedQuery ? `<div class="category-step">検索結果</div><div class="category-results">${resultButtons || `<p class="category-search-empty">一致する分類はありません。</p>`}</div>${isFeeAxis(axisId) ? `<button type="button" class="category-add" data-picker-add>＋「${escapeHTML(query)}」を${["", "大分類", "中分類", "小分類"][level]}に追加</button>` : ""}` : `<p class="category-search-prompt">分類名${isFeeAxis(axisId) ? "・読み仮名" : ""}を入力してください。</p>`}
+  </div>` : `<div class="category-candidates">
     <div class="category-step">${parent ? `${escapeHTML(categoryPath(parentId))} › ` : ""}${["", "大分類", "中分類", "小分類"][level]}</div>
-    <div class="category-results">${results.map(c => `<button type="button" data-picker-pick="${escapeHTML(c.id)}">${escapeHTML(query ? categoryPath(c.id) : c.name)}${query && c.reading ? `<small>${escapeHTML(c.reading)}</small>` : ""}</button>`).join("")}${picker.dataset.maxLevel ? "" : `<button type="button" data-picker-none>分類なし${parent ? "（ここで決定）" : ""}</button>`}</div>
-    ${level <= maxLevel && (!query || isFeeAxis(axisId)) ? `<button type="button" class="category-add" data-picker-add>＋ ${query ? `「${escapeHTML(query)}」を` : ""}${["", "大分類", "中分類", "小分類"][level]}に追加</button>` : ""}</div>`;
+    <div class="category-results">${resultButtons}${picker.dataset.maxLevel ? "" : `<button type="button" data-picker-none>分類なし${parent ? "（ここで決定）" : ""}</button>`}</div>
+    ${level <= maxLevel ? `<button type="button" class="category-add" data-picker-add>＋ ${["", "大分類", "中分類", "小分類"][level]}を追加</button>` : ""}
+  </div>`;
   if (preserveInput && panel.querySelector(".category-candidates")) {
     // Keep the live input node and IME composition intact; replace only candidates.
     panel.querySelector(".category-candidates").outerHTML = contents;
   } else {
-    panel.innerHTML = `<input class="category-search" type="search" placeholder="${isFeeAxis(axisId) ? "分類名・読み仮名を検索" : "分類名を検索"}" aria-label="${escapeHTML(axisById(axisId)?.name || "分類")}を検索" value="${escapeHTML(query)}">${contents}`;
+    panel.innerHTML = mode === "search" ? `<input class="category-search" type="search" placeholder="${isFeeAxis(axisId) ? "分類名・読み仮名を検索" : "分類名を検索"}" aria-label="${escapeHTML(axisById(axisId)?.name || "分類")}を検索" value="${escapeHTML(query)}"><div class="category-search-controls"><button type="button" class="primary" data-picker-show-results${normalizedQuery ? "" : " disabled"}>候補を見る</button><button type="button" class="secondary" data-picker-browse>一覧から選ぶ</button></div>${contents}` : `<button type="button" class="category-search-launch" data-picker-search>検索する</button>${contents}`;
   }
 }
 
@@ -167,9 +174,7 @@ async function addCategoryFromPicker(picker) {
   const category = await createCategory(picker.dataset.axisId, parentId, query);
   if (!category) return;
   if (category.level >= (Number(picker.dataset.maxLevel) || 3)) { setPickerSelection(picker, category.id); return; }
-  renderPickerPanel(picker, category.id);
-  const input = picker.querySelector(".category-search");
-  if (input) input.focus();
+  renderPickerPanel(picker, category.id, "", false, "browse");
 }
 
 function bindCategoryPickers() {
@@ -185,31 +190,40 @@ function bindCategoryPickers() {
       const panel = picker.querySelector(".category-picker-panel");
       const opening = panel.classList.contains("hidden");
       document.querySelectorAll(".category-picker-panel").forEach(other => other.classList.add("hidden"));
-      if (opening) { renderPickerPanel(picker); panel.classList.remove("hidden"); panel.querySelector(".category-search").focus(); }
+      if (opening) { renderPickerPanel(picker, null, "", false, "search"); panel.classList.remove("hidden"); panel.querySelector(".category-search").focus(); }
       picker.querySelector("[data-picker-open]").setAttribute("aria-expanded", String(opening));
       return;
     }
     if (event.target.closest("[data-picker-none]")) { setPickerSelection(picker, picker.querySelector(".category-picker-panel").dataset.parentId || null); return; }
+    if (event.target.closest("[data-picker-browse]")) { picker.querySelector(".category-search")?.blur(); renderPickerPanel(picker, null, "", false, "browse"); return; }
+    if (event.target.closest("[data-picker-search]")) { renderPickerPanel(picker, null, "", false, "search"); picker.querySelector(".category-search").focus(); return; }
+    if (event.target.closest("[data-picker-show-results]")) { picker.querySelector(".category-search")?.blur(); picker.querySelector(".category-picker-panel").classList.add("viewing-results"); return; }
     if (event.target.closest("[data-picker-add]")) { await addCategoryFromPicker(picker); return; }
     const picked = event.target.closest("[data-picker-pick]");
     if (picked) {
       const category = categoryById(picked.dataset.pickerPick);
       if (!category) return;
       const query = picker.querySelector(".category-search")?.value.trim();
-      if ((query && !picker.dataset.maxLevel) || category.level >= (Number(picker.dataset.maxLevel) || 3)) setPickerSelection(picker, category.id);
-      else { renderPickerPanel(picker, category.id); picker.querySelector(".category-search").focus(); }
+      const searchMode = picker.querySelector(".category-picker-panel").dataset.mode === "search";
+      if ((searchMode && query && !picker.dataset.maxLevel) || category.level >= (Number(picker.dataset.maxLevel) || 3)) setPickerSelection(picker, category.id);
+      else renderPickerPanel(picker, category.id, "", false, "browse");
     }
   });
   document.addEventListener("input", event => {
     if (!event.target.matches(".category-search")) return;
     const picker = event.target.closest(".category-picker");
     const query = event.target.value;
-    renderPickerPanel(picker, picker.querySelector(".category-picker-panel").dataset.parentId || null, query, true);
+    picker.querySelector(".category-picker-panel").classList.remove("viewing-results");
+    renderPickerPanel(picker, null, query, true, "search");
+    const showResults = picker.querySelector("[data-picker-show-results]");
+    if (showResults) showResults.disabled = !normalizedSearch(query);
   });
   document.addEventListener("compositionend", event => {
     if (!event.target.matches(".category-search")) return;
     const picker = event.target.closest(".category-picker");
-    renderPickerPanel(picker, picker.querySelector(".category-picker-panel").dataset.parentId || null, event.target.value, true);
+    renderPickerPanel(picker, null, event.target.value, true, "search");
+    const showResults = picker.querySelector("[data-picker-show-results]");
+    if (showResults) showResults.disabled = !normalizedSearch(event.target.value);
   });
 }
 

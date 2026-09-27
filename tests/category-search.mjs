@@ -11,9 +11,11 @@ const categories = [
 const listeners = {};
 const candidates = { outerHTML: '' };
 let inputReplaced = false;
-const panel = { dataset: { parentId: '' }, querySelector: () => candidates,
+const classList = { add() {}, remove() {}, contains() { return false; } };
+const panel = { dataset: { parentId: '', mode: 'search' }, classList, querySelector: selector => selector === '.category-candidates' ? candidates : null,
   set innerHTML(value) { inputReplaced = true; this.markup = value; } };
-const picker = { dataset: { axisId: 'fee', selected: '' }, querySelector: () => panel };
+const showResults = { disabled: true };
+const picker = { dataset: { axisId: 'fee', selected: '' }, querySelector: selector => selector === '[data-picker-show-results]' ? showResults : panel };
 const context = vm.createContext({
   document: { addEventListener: (type, fn) => { listeners[type] = fn; } },
   categoryById: id => categories.find(c => c.id === id),
@@ -33,6 +35,7 @@ vm.runInContext('bindCategoryPickers()', context);
 const input = { value: 'さ', matches: () => true, closest: () => picker };
 listeners.input({ target: input, isComposing: true });
 assert.equal(inputReplaced, false, 'IME input must remain attached during composition');
+assert.equal(showResults.disabled, false, 'show-results button must enable after input');
 assert.match(candidates.outerHTML, /鮭/);
 assert.match(candidates.outerHTML, /魚/);
 input.value = 'さけ';
@@ -43,7 +46,11 @@ assert.match(candidates.outerHTML, /data-picker-add/);
 assert.match(candidates.outerHTML, /「さけ」を/);
 for (const parent of [null, 'food', 'fish']) {
   context.parent = parent;
-  vm.runInContext('renderPickerPanel(picker, parent)', context);
+  vm.runInContext('renderPickerPanel(picker, parent, "", false, "browse")', context);
   assert.ok(panel.markup.lastIndexOf('data-picker-none') > panel.markup.lastIndexOf('data-picker-pick'));
 }
-console.log('PASS: unconfirmed kana search preserves IME input; search add stays available; unassigned choice is last at every level.');
+vm.runInContext('renderPickerPanel(picker, null, "", false, "search")', context);
+assert.match(panel.markup, /data-picker-show-results disabled/);
+assert.doesNotMatch(panel.markup, /data-picker-pick/);
+assert.match(panel.markup, /data-picker-browse/);
+console.log('PASS: search opens first; unconfirmed kana preserves IME input; query add stays available; browse keeps unassigned last.');
