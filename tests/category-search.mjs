@@ -39,9 +39,11 @@ input.value = 'さけ';
 listeners.input({ target: input, isComposing: true });
 assert.match(candidates.outerHTML, /鮭/);
 assert.doesNotMatch(candidates.outerHTML, />魚</);
+assert.match(candidates.outerHTML, /data-picker-add/);
+assert.match(candidates.outerHTML, /「さけ」を/);
 for (const parent of [null, 'food', 'fish']) {
   context.parent = parent;
   vm.runInContext('renderPickerPanel(picker, parent)', context);
   assert.ok(panel.markup.lastIndexOf('data-picker-none') > panel.markup.lastIndexOf('data-picker-pick'));
 }
-console.log('PASS: unconfirmed kana search preserves IME input; unassigned choice is last at every level.');
+console.log('PASS: unconfirmed kana search preserves IME input; search add stays available; unassigned choice is last at every level.');

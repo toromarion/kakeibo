@@ -1,6 +1,6 @@
 // Node 24: node tests/core-smoke.mjs . No dependency installation required.
 import assert from 'node:assert/strict';
-import { allocateIntegers, allocateReceiptTax, allocateReceiptGross, monthlyAllocation, dailyAllocation, expenseAmountInPeriod } from '../dist/finance.js';
+import { allocateIntegers, allocateReceiptTax, allocateReceiptGross, receiptGrossRange, monthlyAllocation, dailyAllocation, expenseAmountInPeriod } from '../dist/finance.js';
 import { createZip, readZip, toCSV, parseCSV } from '../dist/csvzip.js';
 import { migrateState } from '../dist/db.js';
 
@@ -18,6 +18,8 @@ const grossReceipt = allocateReceiptGross([
 assert.deepEqual(grossReceipt.map(line => line.grossAmount), [360, 720, 441, 659]);
 assert.equal(grossReceipt.reduce((sum, line) => sum + line.grossAmount, 0), 2180);
 assert.throws(() => allocateReceiptGross([{netAmount: 100, rate: 8}], 99));
+assert.deepEqual(receiptGrossRange([{netAmount: 333, rate: 8}, {netAmount: 667, rate: 8}, {netAmount: 401, rate: 10}, {netAmount: 599, rate: 10}]), { minimum: 2180, maximum: 2180 });
+assert.deepEqual(receiptGrossRange([{netAmount: 101, rate: 8}, {netAmount: 101, rate: 10}]), { minimum: 220, maximum: 222 });
 const monthly = monthlyAllocation(12000, '2026-09-15', '2027-09-14');
 assert.equal(monthly.length, 13);
 assert.equal(monthly[0].amount, 533);

@@ -93,7 +93,8 @@
           <button class="period-title" id="summary-period-title"></button>
           <button class="icon-button" data-summary-shift="1" aria-label="次の期間">›</button>
         </div>
-        <div class="panel compact-controls">
+        <button type="button" class="secondary filter-toggle" id="summary-filter-toggle" aria-expanded="false">フィルタ</button>
+        <div class="panel compact-controls hidden" id="summary-filter-panel">
           <div class="segment small" id="summary-period-mode">
             <button class="active" data-period="month">月</button>
             <button data-period="year">年</button>
@@ -109,17 +110,17 @@
           </div>
           <label>内訳に使う分類軸<select id="summary-axis"></select></label>
           <label>階層<select id="summary-level"><option value="1">大分類</option><option value="2">中分類</option><option value="3">小分類</option></select></label>
-          <details id="filter-details">
-            <summary>絞り込み</summary>
-            <div id="summary-filters" class="category-fields"></div>
-          </details>
+          <div id="summary-filters" class="category-fields"></div>
+          <button type="button" class="secondary" id="summary-filter-clear">フィルタをクリア</button>
         </div>
         <div class="summary-hero">
           <span id="summary-basis-label">支払額の合計</span>
           <strong id="summary-total">¥0</strong>
         </div>
         <div class="segment small" id="summary-chart-mode" aria-label="グラフの種類"><button class="active" data-chart="pie">円グラフ</button><button data-chart="bar">棒グラフ</button></div>
+        <div id="summary-drill-navigation"></div>
         <div id="summary-chart" class="panel chart-list"></div>
+        <div id="summary-expense-details"></div>
       </section>
 
       <section id="screen-records" class="screen">
@@ -127,8 +128,16 @@
           <button class="active" data-kind="expense">支出</button>
           <button data-kind="income">収入</button>
         </div>
-        <div class="panel compact-controls">
-          <label>月<input id="records-month" type="month"></label>
+        <button type="button" class="secondary filter-toggle" id="records-filter-toggle" aria-expanded="false">絞り込み</button>
+        <div class="panel compact-controls hidden" id="records-filter-panel">
+          <div class="two-col"><label>開始日<input id="records-start" type="date"></label><label>終了日<input id="records-end" type="date"></label></div>
+          <div id="records-expense-filters" class="form-stack">
+            <label>費目<select id="records-fee"></select></label>
+            <label>場所<select id="records-place"></select></label>
+            <label>フリーワード<input id="records-query" type="search" placeholder="費目・場所・メモ"></label>
+            <div class="two-col"><label>金額（下限）<input id="records-min" type="text" inputmode="numeric"></label><label>金額（上限）<input id="records-max" type="text" inputmode="numeric"></label></div>
+          </div>
+          <button type="button" class="secondary" id="records-filter-clear">絞り込みをクリア</button>
         </div>
         <div id="records-list" class="record-list"></div>
       </section>
@@ -204,6 +213,15 @@
   </dialog>
 
   <dialog id="date-dialog" aria-label="日付を選択"><div class="date-picker"><div class="date-picker-head"><button type="button" data-date-shift="-1" aria-label="前月">‹</button><strong id="date-picker-month"></strong><button type="button" data-date-shift="1" aria-label="翌月">›</button></div><div class="date-picker-weekdays"><span>日</span><span>月</span><span>火</span><span>水</span><span>木</span><span>金</span><span>土</span></div><div id="date-picker-days" class="date-picker-days"></div><div class="date-picker-actions"><button type="button" data-date-today>今日</button><button type="button" data-date-clear>日付を消す</button><button type="button" data-date-close>閉じる</button></div></div></dialog>
+
+  <dialog id="receipt-warning-dialog" aria-label="レシートの入力内容を確認">
+    <div class="dialog-card form-stack">
+      <h2>入力内容を確認</h2>
+      <p>入力漏れ・金額・税率を確認してください。</p>
+      <p class="hint" id="receipt-warning-range"></p>
+      <div class="dialog-actions"><button type="button" class="secondary" id="receipt-warning-fix">修正</button><button type="button" class="danger" id="receipt-warning-ignore">無視して登録</button></div>
+    </div>
+  </dialog>
 
   <div id="toast" role="status" aria-live="polite"></div>
   <script type="module" src="./app.js"></script>

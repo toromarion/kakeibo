@@ -1,5 +1,5 @@
 import { loadState, saveState, uid, defaultState } from "./db.js";
-import { todayISO, parseISO, isoDate, addDays, formatYen, parseMoney, allocateReceiptGross, monthlyAllocation, dailyAllocation, periodBounds, expenseAmountInPeriod } from "./finance.js";
+import { todayISO, parseISO, isoDate, addDays, formatYen, parseMoney, allocateReceiptGross, receiptGrossRange, monthlyAllocation, dailyAllocation, periodBounds, expenseAmountInPeriod } from "./finance.js";
 import { createZip, readZip, toCSV, parseCSV, downloadBlob } from "./csvzip.js";
 
 let state = await loadState();
@@ -8,7 +8,8 @@ const ui = {
   screen: "entry", entryMode: "expense", receiptLines: [], receiptCommon: null,
   calendarMonth: now.slice(0, 7), selectedDay: null, calendarView: "grouped",
   summaryAnchor: now.slice(0, 7), summaryPeriod: "month", summaryBasis: "payment", summaryAxis: state.axes[0]?.id,
-  summaryLevel: 1, summaryFilters: {}, chartMode: "pie", recordsKind: "expense", recordsMonth: now.slice(0, 7), settingsView: null,
+  summaryLevel: 1, summaryFilters: {}, summaryDrillPath: [], summaryDetailKey: null, chartMode: "pie", recordsKind: "expense",
+  recordsFilters: { start: "", end: "", fee: "", place: "", query: "", minimum: "", maximum: "" }, settingsView: null,
   categoryExpanded: new Set(), dateTarget: null, dateMonth: now.slice(0, 7)
 };
 
@@ -142,7 +143,7 @@ function renderPickerPanel(picker, parentId = null, query = "", preserveInput = 
   const contents = `<div class="category-candidates">
     <div class="category-step">${parent ? `${escapeHTML(categoryPath(parentId))} › ` : ""}${["", "大分類", "中分類", "小分類"][level]}</div>
     <div class="category-results">${results.map(c => `<button type="button" data-picker-pick="${escapeHTML(c.id)}">${escapeHTML(query ? categoryPath(c.id) : c.name)}${query && c.reading ? `<small>${escapeHTML(c.reading)}</small>` : ""}</button>`).join("")}${picker.dataset.maxLevel ? "" : `<button type="button" data-picker-none>分類なし${parent ? "（ここで決定）" : ""}</button>`}</div>
-    ${!query && level <= maxLevel ? `<button type="button" class="category-add" data-picker-add>＋ ${["", "大分類", "中分類", "小分類"][level]}を追加</button>` : ""}</div>`;
+    ${level <= maxLevel && (!query || isFeeAxis(axisId)) ? `<button type="button" class="category-add" data-picker-add>＋ ${query ? `「${escapeHTML(query)}」を` : ""}${["", "大分類", "中分類", "小分類"][level]}に追加</button>` : ""}</div>`;
   if (preserveInput && panel.querySelector(".category-candidates")) {
     // Keep the live input node and IME composition intact; replace only candidates.
     panel.querySelector(".category-candidates").outerHTML = contents;
@@ -162,7 +163,8 @@ function setPickerSelection(picker, categoryId) {
 async function addCategoryFromPicker(picker) {
   const panel = picker.querySelector(".category-picker-panel");
   const parentId = panel.dataset.parentId || null;
-  const category = await createCategory(picker.dataset.axisId, parentId);
+  const query = picker.querySelector(".category-search")?.value.trim() || "";
+  const category = await createCategory(picker.dataset.axisId, parentId, query);
   if (!category) return;
   if (category.level >= (Number(picker.dataset.maxLevel) || 3)) { setPickerSelection(picker, category.id); return; }
   renderPickerPanel(picker, category.id);
@@ -213,6 +215,15 @@ function bindCategoryPickers() {
 
 function categorySummary(expense) {
   return expense.categories.map((id, i) => id ? `${state.axes[i]?.name || "分類"}: ${categoryPath(id)}` : "").filter(Boolean).slice(0, 2).join("・") || "未分類";
+}
+
+function expensePresentation(expense) {
+  const feeIndex = state.axes.findIndex(axis => axis.id === expenseAxis()?.id);
+  const placeIndex = state.axes.findIndex((axis, index) => index !== feeIndex);
+  const fee = categoryPath(expense.categories[feeIndex]) || "分類なし";
+  const place = placeIndex >= 0 ? categoryPath(expense.categories[placeIndex]) || "場所なし" : "";
+  const detail = [place, expense.memo?.trim()].filter(Boolean).join("・");
+  return { fee, place, detail };
 }
 
 async function persist(message) {
@@ -300,22 +311,40 @@ function receiptCalculation() {
   if (!lines.length || lines.some(line => !Number.isInteger(line.netAmount) || line.netAmount <= 0)) throw new Error("各明細の金額を入力してください");
   const actual = parseMoney($("#receipt-total").value);
   if (!Number.isInteger(actual)) throw new Error("税込の合計金額を入力してください");
+  const range = receiptGrossRange(lines);
   const allocated = allocateReceiptGross(lines, actual);
   const calculated = allocated.reduce((s, l) => s + l.grossAmount, 0);
-  return { lines: allocated, calculated, actual };
+  return { lines: allocated, calculated, actual, range };
+}
+
+function receiptRangeText(range) {
+  return range.minimum === range.maximum ? yen(range.minimum) : `${yen(range.minimum)}〜${yen(range.maximum)}`;
+}
+
+function confirmReceiptRange(calc) {
+  const dialog = $("#receipt-warning-dialog");
+  $("#receipt-warning-range").textContent = `入力内容から想定される税込合計は ${receiptRangeText(calc.range)}、入力した合計は ${yen(calc.actual)} です。`;
+  return new Promise(resolve => {
+    const finish = value => { dialog.close(); resolve(value); };
+    $("#receipt-warning-fix").onclick = () => finish(false);
+    $("#receipt-warning-ignore").onclick = () => finish(true);
+    dialog.oncancel = event => { event.preventDefault(); finish(false); };
+    dialog.showModal();
+  });
 }
 
 function updateReceiptCheck() {
   const box = $("#receipt-check");
   if (!box) return;
   try {
-    const { lines, calculated } = receiptCalculation();
+    const { lines, calculated, actual, range } = receiptCalculation();
     lines.forEach(line => {
       const preview = document.querySelector(`[data-gross-for="${line.id}"]`);
       if (preview) preview.innerHTML = `税込 <strong>${yen(line.grossAmount)}</strong>（税 ${yen(line.taxAmount)}）`;
     });
-    box.classList.remove("error");
-    box.innerHTML = `<div class="calculation-total"><span>明細合計</span><strong>${yen(calculated)}</strong></div>`;
+    const outside = actual < range.minimum || actual > range.maximum;
+    box.classList.toggle("error", outside);
+    box.innerHTML = `<div class="calculation-total"><span>明細合計</span><strong>${yen(calculated)}</strong></div><p>入力内容から想定される税込合計 ${receiptRangeText(range)}</p>${outside ? `<p><strong>入力漏れ・金額・税率を確認してください</strong></p>` : ""}`;
   } catch (error) {
     document.querySelectorAll("[data-gross-for]").forEach(preview => { preview.textContent = ""; });
     const hasInput = $("#receipt-total").value.trim() && ui.receiptLines.some(line => line.categoryId || String(line.amount).trim());
@@ -354,6 +383,7 @@ async function submitReceipt(event) {
   let calc;
   try { calc = receiptCalculation(); } catch (e) { return toast(e.message); }
   if (calc.calculated !== calc.actual) return toast("計算結果と支払総額が一致していません");
+  if ((calc.actual < calc.range.minimum || calc.actual > calc.range.maximum) && !await confirmReceiptRange(calc)) return;
   if (!confirm(`${calc.lines.length}件の明細を税込合計 ${yen(calc.actual)} で登録しますか？`)) return;
   const common = readCategoryFields($("#receipt-common-categories"));
   const roleIndex = state.axes.findIndex(a => a.id === expenseAxis().id);
@@ -458,7 +488,7 @@ function renderDayDetails() {
   const roleIndex = state.axes.findIndex(axis => axis.id === expenseAxis().id);
   let contents = "";
   if (ui.calendarView === "individual") {
-    contents = expenses.map(e => `<button class="expense-row" data-edit-expense="${e.id}"><span>${escapeHTML(categoryPath(e.categories[roleIndex]) || "未分類")}</span><strong>${yen(e.amount)}</strong><small>${escapeHTML(e.memo || categorySummary(e))}</small></button>`).join("");
+    contents = expenses.map(e => { const view = expensePresentation(e); return `<button class="expense-row" data-edit-expense="${e.id}"><span class="expense-row-main">${escapeHTML(view.fee)}</span><strong>${yen(e.amount)}</strong><small class="expense-row-detail">${escapeHTML(view.detail)}</small></button>`; }).join("");
   } else {
     const groups = new Map();
     for (const expense of expenses) {
@@ -516,7 +546,7 @@ function renderSummary() {
   if (ui.summaryPeriod === "month") $("#summary-period-title").textContent = formatMonthJP(ui.summaryAnchor);
   else if (ui.summaryPeriod === "year") $("#summary-period-title").textContent = `${ui.summaryAnchor.slice(0, 4)}年`;
   else $("#summary-period-title").textContent = bounds.start && bounds.end ? `${bounds.start.replaceAll("-", "/")}〜${bounds.end.replaceAll("-", "/")}` : "期間を選択";
-  if (!bounds.start || !bounds.end || bounds.start > bounds.end) { $("#summary-total").textContent = yen(0); $("#summary-chart").innerHTML = `<div class="empty-state">集計期間を確認してください。</div>`; return; }
+  if (!bounds.start || !bounds.end || bounds.start > bounds.end) { $("#summary-total").textContent = yen(0); $("#summary-chart").innerHTML = `<div class="empty-state">集計期間を確認してください。</div>`; $("#summary-expense-details").innerHTML = ""; return; }
   const axisIndex = state.axes.findIndex(a => a.id === ui.summaryAxis);
   const rows = new Map();
   let total = 0;
@@ -529,32 +559,105 @@ function renderSummary() {
     const group = categoryAtLevel(expense.categories[axisIndex], ui.summaryLevel);
     const key = group?.id || "unassigned";
     const label = group?.name || (ui.summaryLevel === 1 ? "未分類" : `${["", "", "中", "小"][ui.summaryLevel]}分類未指定`);
-    rows.set(key, { label, amount: (rows.get(key)?.amount || 0) + amount });
+    const row = rows.get(key) || { key, categoryId: group?.id || null, label, amount: 0, expenses: [] };
+    row.amount += amount;
+    row.expenses.push({ expense, amount });
+    rows.set(key, row);
   }
   $("#summary-total").textContent = yen(total);
   $("#summary-basis-label").textContent = ui.summaryBasis === "payment" ? "支払額の合計" : "期間配分した経費";
   const sorted = [...rows.values()].sort((a, b) => b.amount - a.amount);
+  ui.summaryRows = sorted;
   const max = sorted[0]?.amount || 1;
   const colors = ["#e36d35", "#1f6886", "#efb44c", "#5f8f76", "#7c6aa9", "#b65f70", "#6699ad", "#a67b53"];
-  if (!sorted.length) { $("#summary-chart").innerHTML = `<div class="empty-state">この期間の支出はありません。</div>`; return; }
+  $("#summary-drill-navigation").innerHTML = ui.summaryDrillPath.length ? `<div class="summary-drill-nav"><span>${ui.summaryDrillPath.map(item => escapeHTML(item.label)).join(" › ")}</span><button type="button" class="text-button" id="summary-drill-back">一つ上に戻る</button></div>` : "";
+  if (!sorted.length) { $("#summary-chart").innerHTML = `<div class="empty-state">この期間の支出はありません。</div>`; $("#summary-expense-details").innerHTML = ""; return; }
+  const canDrill = ui.summaryLevel < 3;
   if (ui.chartMode === "pie") {
     let offset = 0;
     const segments = sorted.map((row, index) => { const start = offset; offset += row.amount / total * 100; return `${colors[index % colors.length]} ${start}% ${offset}%`; });
-    $("#summary-chart").innerHTML = `<div class="pie-chart" role="img" aria-label="分類別の割合" style="background:conic-gradient(${segments.join(",")})"></div><div class="pie-legend">${sorted.map((row, index) => `<div class="pie-legend-row"><span class="pie-swatch" style="background:${colors[index % colors.length]}"></span><span>${escapeHTML(row.label)}</span><strong>${yen(row.amount)}</strong></div>`).join("")}</div>`;
+    $("#summary-chart").innerHTML = `<button type="button" class="pie-chart" aria-label="分類別の割合${canDrill ? "。押すと下の分類を表示" : ""}" style="background:conic-gradient(${segments.join(",")})" ${canDrill ? "data-summary-pie-drill" : "disabled"}></button><div class="pie-legend">${sorted.map((row, index) => `<button type="button" class="pie-legend-row" data-summary-list="${escapeHTML(row.key)}"><span class="pie-swatch" style="background:${colors[index % colors.length]}"></span><span>${escapeHTML(row.label)}</span><strong>${yen(row.amount)}</strong></button>`).join("")}</div>`;
   } else {
-    $("#summary-chart").innerHTML = sorted.map(r => `<div class="chart-row"><span class="chart-label">${escapeHTML(r.label)}</span><div class="bar-track"><div class="bar" style="width:${Math.max(1, r.amount / max * 100)}%"></div></div><strong class="chart-value">${yen(r.amount)}</strong></div>`).join("");
+    $("#summary-chart").innerHTML = sorted.map(r => `<div class="chart-row"><button type="button" class="chart-label-button chart-label" data-summary-list="${escapeHTML(r.key)}">${escapeHTML(r.label)}</button><button type="button" class="bar-drill" ${canDrill && r.categoryId ? `data-summary-drill="${escapeHTML(r.categoryId)}"` : "disabled"} aria-label="${escapeHTML(r.label)}${canDrill ? "の下の分類を表示" : ""}"><span class="bar-track"><span class="bar" style="display:block;width:${Math.max(1, r.amount / max * 100)}%"></span></span></button><strong class="chart-value">${yen(r.amount)}</strong></div>`).join("");
   }
+  renderSummaryExpenseDetails();
+}
+
+function renderSummaryExpenseDetails() {
+  const row = (ui.summaryRows || []).find(item => item.key === ui.summaryDetailKey);
+  if (!row) { $("#summary-expense-details").innerHTML = ""; return; }
+  $("#summary-expense-details").innerHTML = `<section class="panel summary-detail-list"><h3>${escapeHTML(row.label)}の支出</h3>${row.expenses.sort((a, b) => b.expense.date.localeCompare(a.expense.date)).map(({ expense, amount }) => { const view = expensePresentation(expense); return `<button class="expense-row" data-edit-expense="${expense.id}"><span class="expense-row-main">${escapeHTML(view.fee)}</span><strong>${yen(amount)}</strong><small class="expense-row-detail">${escapeHTML(view.detail)}</small><small class="record-card-date">${expense.date.replaceAll("-", "/")}</small></button>`; }).join("")}</section>`;
+}
+
+function drillSummary(categoryId) {
+  const category = categoryById(categoryId);
+  if (!category || category.axisId !== ui.summaryAxis || ui.summaryLevel >= 3) return;
+  ui.summaryDrillPath.push({ label: category.name, previousFilter: ui.summaryFilters[ui.summaryAxis] || null, previousLevel: ui.summaryLevel });
+  ui.summaryFilters[ui.summaryAxis] = category.id;
+  ui.summaryLevel += 1;
+  ui.summaryDetailKey = null;
+  renderSummary();
+}
+
+function resetSummaryDrill() {
+  ui.summaryDrillPath = [];
+  ui.summaryDetailKey = null;
+}
+
+function renderRecordFilters() {
+  const feeAxis = expenseAxis();
+  const placeAxis = state.axes.find(axis => axis.id !== feeAxis?.id);
+  $("#records-fee").innerHTML = feeAxis ? categoryOptions(feeAxis.id, ui.recordsFilters.fee, true) : `<option value="">すべて</option>`;
+  $("#records-place").innerHTML = placeAxis ? categoryOptions(placeAxis.id, ui.recordsFilters.place, true) : `<option value="">すべて</option>`;
+  $("#records-start").value = ui.recordsFilters.start;
+  $("#records-end").value = ui.recordsFilters.end;
+  $("#records-query").value = ui.recordsFilters.query;
+  $("#records-min").value = ui.recordsFilters.minimum;
+  $("#records-max").value = ui.recordsFilters.maximum;
+  $("#records-expense-filters").classList.toggle("hidden", ui.recordsKind !== "expense");
+}
+
+function filteredExpenseRecords() {
+  const filters = ui.recordsFilters;
+  const feeIndex = state.axes.findIndex(axis => axis.id === expenseAxis()?.id);
+  const placeIndex = state.axes.findIndex((axis, index) => index !== feeIndex);
+  const minimum = filters.minimum ? parseMoney(filters.minimum) : null;
+  const maximum = filters.maximum ? parseMoney(filters.maximum) : null;
+  const query = normalizedSearch(filters.query);
+  return state.expenses.filter(expense => {
+    if (filters.start && expense.date < filters.start) return false;
+    if (filters.end && expense.date > filters.end) return false;
+    if (filters.fee && !categoryMatches(filters.fee, expense.categories[feeIndex])) return false;
+    if (filters.place && !categoryMatches(filters.place, expense.categories[placeIndex])) return false;
+    if (Number.isInteger(minimum) && expense.amount < minimum) return false;
+    if (Number.isInteger(maximum) && expense.amount > maximum) return false;
+    if (query) {
+      const categoryText = expense.categories.map(id => id ? `${categoryPath(id)} ${categoryReadingPath(id)}` : "").join(" ");
+      if (!normalizedSearch(`${categoryText} ${expense.memo || ""}`).includes(query)) return false;
+    }
+    return true;
+  });
 }
 
 function renderRecords() {
   $$("#record-kind button").forEach(b => b.classList.toggle("active", b.dataset.kind === ui.recordsKind));
-  $("#records-month").value = ui.recordsMonth;
-  const records = (ui.recordsKind === "expense" ? state.expenses : state.incomes).filter(r => r.date.startsWith(ui.recordsMonth)).sort((a, b) => b.date.localeCompare(a.date) || String(b.createdAt).localeCompare(String(a.createdAt)));
-  const total = records.reduce((sum,r)=>sum+r.amount,0);
-  $("#records-list").innerHTML = records.length ? `<div class="summary-hero"><span>${ui.recordsKind === "expense" ? "この月の支出" : "この月の収入"}</span><strong>${yen(total)}</strong></div>` + records.map(r => {
-    const detail = ui.recordsKind === "expense" ? categorySummary(r) : (state.incomeCategories.find(c => c.id === r.categoryId)?.name || "未分類");
-    return `<button class="record-card" data-edit-${ui.recordsKind}="${r.id}"><span><span class="date">${r.date.replaceAll("-", "/")}</span><br><strong>${escapeHTML(r.memo || detail)}</strong></span><strong>${yen(r.amount)}</strong><small>${escapeHTML(detail)}${r.allocationStart ? `・配分 ${r.allocationStart}〜${r.allocationEnd}` : ""}</small></button>`;
-  }).join("") : `<div class="panel empty-state">この月の記録はありません。</div>`;
+  $("#records-filter-toggle").classList.toggle("hidden", ui.recordsKind !== "expense");
+  if (ui.recordsKind !== "expense") { $("#records-filter-panel").classList.add("hidden"); $("#records-filter-toggle").setAttribute("aria-expanded", "false"); }
+  renderRecordFilters();
+  renderRecordList();
+}
+
+function renderRecordList() {
+  const records = (ui.recordsKind === "expense" ? filteredExpenseRecords() : state.incomes).sort((a, b) => b.date.localeCompare(a.date) || String(b.createdAt).localeCompare(String(a.createdAt)));
+  $("#records-list").innerHTML = records.length ? records.map(r => {
+    if (ui.recordsKind === "expense") {
+      const view = expensePresentation(r);
+      const period = r.allocationStart ? `・配分 ${r.allocationStart}〜${r.allocationEnd}` : "";
+      return `<button class="record-card" data-edit-expense="${r.id}"><span class="record-card-main">${escapeHTML(view.fee)}</span><strong>${yen(r.amount)}</strong><small class="record-card-detail">${escapeHTML(view.detail)}${escapeHTML(period)}</small><small class="record-card-date">${r.date.replaceAll("-", "/")}</small></button>`;
+    }
+    const category = state.incomeCategories.find(c => c.id === r.categoryId)?.name || "未分類";
+    return `<button class="record-card" data-edit-income="${r.id}"><span class="record-card-main">${escapeHTML(category)}</span><strong>${yen(r.amount)}</strong><small class="record-card-detail">${escapeHTML(r.memo || "")}</small><small class="record-card-date">${r.date.replaceAll("-", "/")}</small></button>`;
+  }).join("") : `<div class="panel empty-state">条件に合う記録はありません。</div>`;
 }
 
 function openExpenseDialog(id) {
@@ -812,12 +915,12 @@ async function registerBulkCategories() {
   renderEntry();
 }
 
-async function createCategory(axisId, parentId = null) {
+async function createCategory(axisId, parentId = null, initialName = "") {
   const parent = parentId ? categoryById(parentId) : null;
   const values = await new Promise(resolve => {
     pendingCategoryCreate = resolve;
     $("#category-create-title").textContent = parent ? `${categoryPath(parent.id)}に${["", "", "中分類", "小分類"][parent.level + 1]}を追加` : "大分類を追加";
-    $("#category-create-name").value = "";
+    $("#category-create-name").value = initialName;
     $("#category-create-reading").value = "";
     $("#category-create-reading-field").classList.toggle("hidden", !isFeeAxis(axisId));
     $("#category-create-tax").value = String(parent ? inheritedTaxRate(parent.id) ?? 8 : 8);
@@ -1207,22 +1310,40 @@ function bindEvents() {
   $("#calendar-grid").addEventListener("click",e=>{const b=e.target.closest("[data-day]");if(!b)return;ui.selectedDay=b.dataset.day;if(!ui.selectedDay.startsWith(ui.calendarMonth))ui.calendarMonth=ui.selectedDay.slice(0,7);renderCalendar();});
   $$("#calendar-display-mode button").forEach(b=>b.addEventListener("click",()=>{ui.calendarView=b.dataset.calendarView;renderDayDetails();}));
   document.addEventListener("click",e=>{const exp=e.target.closest("[data-edit-expense]");const inc=e.target.closest("[data-edit-income]");if(exp)openExpenseDialog(exp.dataset.editExpense);if(inc)openIncomeDialog(inc.dataset.editIncome);});
-  $$("#summary-period-mode button").forEach(b=>b.addEventListener("click",()=>{ui.summaryPeriod=b.dataset.period;renderSummary();}));
-  $$("#summary-basis button").forEach(b=>b.addEventListener("click",()=>{ui.summaryBasis=b.dataset.basis;renderSummary();}));
+  $$("#summary-period-mode button").forEach(b=>b.addEventListener("click",()=>{ui.summaryPeriod=b.dataset.period;resetSummaryDrill();renderSummary();}));
+  $$("#summary-basis button").forEach(b=>b.addEventListener("click",()=>{ui.summaryBasis=b.dataset.basis;resetSummaryDrill();renderSummary();}));
   $$("#summary-chart-mode button").forEach(b=>b.addEventListener("click",()=>{ui.chartMode=b.dataset.chart;renderSummary();}));
   $$('[data-summary-shift]').forEach(b=>b.addEventListener("click",()=>shiftSummary(Number(b.dataset.summaryShift))));
-  $("#summary-axis").addEventListener("change",e=>{ui.summaryAxis=e.target.value;renderSummary();}); $("#summary-level").addEventListener("change",e=>{ui.summaryLevel=Number(e.target.value);renderSummary();});
+  $("#summary-filter-toggle").addEventListener("click",e=>{const panel=$("#summary-filter-panel");const opening=panel.classList.contains("hidden");panel.classList.toggle("hidden",!opening);e.currentTarget.setAttribute("aria-expanded",String(opening));});
+  $("#summary-filter-clear").addEventListener("click",()=>{ui.summaryAnchor=todayISO().slice(0,7);ui.summaryPeriod="month";ui.summaryBasis="payment";ui.summaryAxis=expenseAxis()?.id||state.axes[0]?.id;ui.summaryLevel=1;ui.summaryFilters={};resetSummaryDrill();$("#summary-start").value=`${todayISO().slice(0,7)}-01`;$("#summary-end").value=todayISO();syncDateTrigger($("#summary-start"));syncDateTrigger($("#summary-end"));renderSummary();});
+  $("#summary-axis").addEventListener("change",e=>{ui.summaryAxis=e.target.value;ui.summaryLevel=1;resetSummaryDrill();renderSummary();}); $("#summary-level").addEventListener("change",e=>{ui.summaryLevel=Number(e.target.value);resetSummaryDrill();renderSummary();});
   $("#summary-filters").addEventListener("change",e=>{
     const select=e.target.closest("[data-filter-axis]"); if(!select)return;
     const axisId=select.dataset.filterAxis;
     const level=Number(select.dataset.filterLevel);
     const fallback=level>1?select.closest(".summary-filter-axis").querySelector(`[data-filter-level="${level-1}"]`)?.value:null;
+    resetSummaryDrill();
     ui.summaryFilters[axisId]=select.value||fallback||null;
     renderSummary();
   });
-  $("#custom-range").addEventListener("change",renderSummary);
-  let touchX=null; $("#screen-summary").addEventListener("touchstart",e=>touchX=e.changedTouches[0].clientX,{passive:true}); $("#screen-summary").addEventListener("touchend",e=>{if(touchX===null)return;const dx=e.changedTouches[0].clientX-touchX;touchX=null;if(Math.abs(dx)>55)shiftSummary(dx<0?1:-1);},{passive:true});
-  $$("#record-kind button").forEach(b=>b.addEventListener("click",()=>{ui.recordsKind=b.dataset.kind;renderRecords();})); $("#records-month").addEventListener("change",e=>{ui.recordsMonth=e.target.value;renderRecords();});
+  $("#custom-range").addEventListener("change",()=>{resetSummaryDrill();renderSummary();});
+  $("#summary-chart").addEventListener("click",event=>{
+    const list=event.target.closest("[data-summary-list]");if(list){ui.summaryDetailKey=list.dataset.summaryList;renderSummaryExpenseDetails();return;}
+    const drill=event.target.closest("[data-summary-drill]");if(drill){drillSummary(drill.dataset.summaryDrill);return;}
+    const pie=event.target.closest("[data-summary-pie-drill]");if(!pie)return;
+    const rect=pie.getBoundingClientRect(),x=event.clientX-(rect.left+rect.width/2),y=event.clientY-(rect.top+rect.height/2);
+    const ratio=((Math.atan2(x,-y)+Math.PI*2)%(Math.PI*2))/(Math.PI*2);
+    const total=(ui.summaryRows||[]).reduce((sum,row)=>sum+row.amount,0);let offset=0;
+    const row=(ui.summaryRows||[]).find(item=>{offset+=item.amount/total;return ratio<=offset;});
+    if(row?.categoryId)drillSummary(row.categoryId);
+  });
+  $("#summary-drill-navigation").addEventListener("click",event=>{if(!event.target.closest("#summary-drill-back"))return;const step=ui.summaryDrillPath.pop();if(!step)return;ui.summaryFilters[ui.summaryAxis]=step.previousFilter;ui.summaryLevel=step.previousLevel;ui.summaryDetailKey=null;renderSummary();});
+  let touchX=null; $("#summary-swipe-area").addEventListener("touchstart",e=>touchX=e.changedTouches[0].clientX,{passive:true}); $("#summary-swipe-area").addEventListener("touchend",e=>{if(touchX===null)return;const dx=e.changedTouches[0].clientX-touchX;touchX=null;if(Math.abs(dx)>55)shiftSummary(dx<0?1:-1);},{passive:true});
+  $$("#record-kind button").forEach(b=>b.addEventListener("click",()=>{ui.recordsKind=b.dataset.kind;renderRecords();}));
+  $("#records-filter-toggle").addEventListener("click",e=>{const panel=$("#records-filter-panel");const opening=panel.classList.contains("hidden");panel.classList.toggle("hidden",!opening);e.currentTarget.setAttribute("aria-expanded",String(opening));});
+  $("#records-filter-panel").addEventListener("input",event=>{const fields={"records-query":"query","records-min":"minimum","records-max":"maximum"};const key=fields[event.target.id];if(!key)return;ui.recordsFilters[key]=event.target.value;renderRecordList();});
+  $("#records-filter-panel").addEventListener("change",event=>{const fields={"records-start":"start","records-end":"end","records-fee":"fee","records-place":"place"};const key=fields[event.target.id];if(!key)return;ui.recordsFilters[key]=event.target.value;renderRecordList();});
+  $("#records-filter-clear").addEventListener("click",()=>{ui.recordsFilters={start:"",end:"",fee:"",place:"",query:"",minimum:"",maximum:""};renderRecords();syncDateTrigger($("#records-start"));syncDateTrigger($("#records-end"));});
   $("#record-dialog-form").addEventListener("submit",saveDialogRecord); $("#delete-record").addEventListener("click",deleteDialogRecord);
   $("#category-dialog-form").addEventListener("submit",submitCategoryEdit); $("#cancel-category-edit").addEventListener("click",()=>$("#category-dialog").close());
   $("#category-create-form").addEventListener("submit", submitCategoryCreate);
@@ -1255,6 +1376,7 @@ function bindEvents() {
 function shiftSummary(delta) {
   if (ui.summaryPeriod === "custom") return;
   ui.summaryAnchor = ui.summaryPeriod === "year" ? `${Number(ui.summaryAnchor.slice(0,4))+delta}-${ui.summaryAnchor.slice(5)}` : shiftMonth(ui.summaryAnchor,delta);
+  ui.summaryDetailKey = null;
   renderSummary();
 }
 

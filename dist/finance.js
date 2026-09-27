@@ -86,6 +86,21 @@ export function allocateReceiptGross(lines, grossTotal) {
   return result;
 }
 
+export function receiptGrossRange(lines) {
+  if (!lines.length || lines.some(line => !Number.isInteger(line.netAmount) || line.netAmount <= 0 || ![8, 10].includes(line.rate))) {
+    throw new Error("明細の税抜金額と税区分を確認してください");
+  }
+  const netTotal = lines.reduce((sum, line) => sum + line.netAmount, 0);
+  const taxBounds = [8, 10].filter(rate => lines.some(line => line.rate === rate)).reduce((bounds, rate) => {
+    const subtotal = lines.filter(line => line.rate === rate).reduce((sum, line) => sum + line.netAmount, 0);
+    const taxNumerator = subtotal * rate;
+    bounds.minimum += Math.floor(taxNumerator / 100);
+    bounds.maximum += Math.floor((taxNumerator + 99) / 100);
+    return bounds;
+  }, { minimum: 0, maximum: 0 });
+  return { minimum: netTotal + taxBounds.minimum, maximum: netTotal + taxBounds.maximum };
+}
+
 export function allocateReceiptTax(lines, taxByRate) {
   const result = lines.map(line => ({ ...line, taxAmount: 0, grossAmount: line.netAmount }));
   for (const rate of [8, 10]) {
