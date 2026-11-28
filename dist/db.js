@@ -1,4 +1,4 @@
-const DB_NAME = "toshikakeibo";
+const DB_NAME = "kakeibo/data";
 const STORE = "state";
 const KEY = "current";
 const SCHEMA_VERSION = 5;
