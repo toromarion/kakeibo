@@ -1,0 +1,49 @@
+# main に取り込まれるたびに、テストに合格したら dist/ を GitHub Pages へ公開する。
+# 事前に Settings → Pages → Build and deployment → Source を「GitHub Actions」にしておくこと。
+# dist/ は手書きのソースそのもので、ビルド（変換）はしない。
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# 公開が重なったときは、実行中のものを止めずに順番待ちにする。
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: 構文チェック
+        run: for f in dist/*.js; do node --check "$f"; done
+      - name: テスト
+        run: |
+          node tests/core-smoke.mjs
+          node tests/category-search.mjs
+          node tests/storage-names.mjs
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

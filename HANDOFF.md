@@ -1,5 +1,15 @@
 # 家計簿アプリ — Codex引き継ぎ
 
+## 2026-11-28 追記: GitHub Pagesへ移行
+
+- 公開場所を ChatGPT Sites から GitHub Pages（https://toromarion.github.io/kakeibo/）へ移した。ソースの正本は GitHub の `toromarion/kakeibo`（公開リポジトリ）。main に取り込むと `.github/workflows/deploy-pages.yml` が構文チェックとテストのあと `dist/` を公開する。
+- `.openai/hosting.json`（SitesのIDと公開フォルダ設定）は使わなくなったので削除した。下の本文にある Sites の URL・ID・作業フォルダ・「IDを維持」「公開化しない」の記述は移行前の状態を示す。
+- `toromarion.github.io` は他のアプリと同じオリジンなので、保存領域の名前を `kakeibo/` で始める形にした。IndexedDB名は `toshikakeibo` → `kakeibo/data`、Service Workerのキャッシュ名は `kakeibo-v14` → `kakeibo/sw-v15`。以後はこの名前を変えない。
+- Service Workerは、`kakeibo/sw-` で始まる自分の古いキャッシュだけを消し、同じオリジンの `/kakeibo/` より下のURLだけを扱い、失敗した応答をキャッシュしないようにした。登録時に scope `./` を明記した。`tests/storage-names.mjs` でこれらを確認する。
+- 画面、機能、見た目、バックアップZIPの形式（`format=toshikakeibo` を含む）は変えていない。
+- URLが変わるとブラウザの保存領域も別になる。旧Sites版のデータは、旧版で書き出したZIPを新URLのホーム画面アプリで復元して移す。
+- 共存ルールと作業上の約束は `CLAUDE.md` にまとめた。
+
 ## 2026-09-27 追記: 費目・場所の検索優先選択
 
 - 支出・レシート等の分類選択は、開いた直後に検索欄へ入力できる検索優先の画面とする。階層から探す場合は「一覧から選ぶ」で大分類→中分類→小分類へ進む。
